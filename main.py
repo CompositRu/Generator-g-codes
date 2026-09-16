@@ -9,17 +9,21 @@ import sys
 import os
 import platform
 import logging
+import signal
 import threading
 from logging.handlers import RotatingFileHandler
 from tkinter import Tk, messagebox
 from gui import GeneratorApp
 from utils.crossplatform_utils import get_resource_path, get_log_path
 
-APP_VERSION = "1.14.0"
+APP_VERSION = "1.14.1"
 APP_TITLE = f"Генератор G кодов для ИП станка v.{APP_VERSION}"
 
 # Путь к лог-файлу, определяется в setup_logging()
 LOG_PATH = None
+
+# Период опроса флага Ctrl+C, мс. Он же регулярно будит Tcl, см. setup_interrupt_handling()
+INTERRUPT_POLL_MS = 200
 
 
 def setup_logging():
@@ -101,6 +105,13 @@ def setup_exception_logging(window=None):
 
     if window is not None:
         def report_callback_exception(exc_type, exc_value, exc_tb):
+            # tkinter.CallWrapper ловит голым except всё подряд, включая
+            # KeyboardInterrupt, и приводит его сюда. Показывать на Ctrl+C
+            # модальное окно с ошибкой нельзя - приложение после этого не закрыть.
+            if issubclass(exc_type, KeyboardInterrupt):
+                logger.info("Ctrl+C во время обработчика события - завершение работы")
+                window.quit()
+                return
             log_unhandled(exc_type, exc_value, exc_tb)
             message = f"{exc_type.__name__}: {exc_value}"
             if LOG_PATH:
@@ -108,6 +119,42 @@ def setup_exception_logging(window=None):
             messagebox.showerror("Ошибка", message)
 
         window.report_callback_exception = report_callback_exception
+
+
+def setup_interrupt_handling(window):
+    """
+    Делает Ctrl+C предсказуемым: без этого приложение закрывается несколько
+    секунд, а иногда не закрывается вовсе.
+
+    Две особенности Tkinter ломают штатный KeyboardInterrupt:
+    1. mainloop() блокируется внутри Tcl, и Python не проверяет сигналы, пока
+       в окно не придёт хоть какое-нибудь событие;
+    2. tkinter.CallWrapper ловит KeyboardInterrupt голым except и передаёт его
+       в report_callback_exception, поэтому прерывание внутри обработчика кнопки
+       не завершает программу. Поймать его там легко: webbrowser.open() ждёт
+       запуска браузера до 5 секунд, и всё это время висит обработчик кнопки.
+
+    Поэтому SIGINT не превращаем в исключение, а ставим флаг и опрашиваем его
+    таймером - таймер заодно регулярно будит Tcl.
+    """
+    logger = logging.getLogger(__name__)
+    interrupted = threading.Event()
+
+    try:
+        signal.signal(signal.SIGINT, lambda signum, frame: interrupted.set())
+    except (ValueError, OSError) as e:
+        # signal.signal работает только в главном потоке
+        logger.debug("Не удалось перехватить SIGINT: %s", e)
+        return
+
+    def poll_interrupt():
+        if interrupted.is_set():
+            logger.info("Получен Ctrl+C - завершение работы")
+            window.quit()
+        else:
+            window.after(INTERRUPT_POLL_MS, poll_interrupt)
+
+    window.after(INTERRUPT_POLL_MS, poll_interrupt)
 
 
 def main():
@@ -119,6 +166,7 @@ def main():
     window = Tk()
     window.title(APP_TITLE)
     setup_exception_logging(window)
+    setup_interrupt_handling(window)
 
     try:
         # На linux системах tkinter не отображает иконку в title bar окна
