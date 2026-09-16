@@ -1,5 +1,5 @@
 from pathlib import Path
-import sys, os, re
+import sys, os, re, tempfile
 
 
 def get_resource_path(relative_path: str) -> str:
@@ -15,6 +15,60 @@ def get_resource_path(relative_path: str) -> str:
         # Запуск из исходников - берём директорию главного скрипта
         base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_path, relative_path)
+
+
+def get_user_data_dir(app_name: str = "GeneratorGCodes") -> Path:
+    """
+    Возвращает пользовательскую папку приложения для создаваемых им файлов
+    (логи, визуализация). Используется, когда папка рядом с exe недоступна
+    для записи (например, exe распакован в C:\\Program Files).
+    """
+    if sys.platform.startswith("win"):
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        base = Path(base) if base else Path.home()
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
+    return base / app_name
+
+
+def _is_dir_writable(directory: Path) -> bool:
+    """Проверяет, можно ли реально создать файл в директории."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        probe = directory / ".write_test"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink()
+        return True
+    except Exception:
+        return False
+
+
+def get_writable_path(relative_path: str) -> str:
+    """
+    Возвращает путь для ЗАПИСИ файла, создаваемого приложением.
+
+    Сначала пробуем положить файл рядом с exe/скриптом (как раньше).
+    Если директория недоступна для записи - используем пользовательскую папку
+    приложения, а в крайнем случае - системную временную папку.
+    """
+    preferred = Path(get_resource_path(relative_path))
+    if _is_dir_writable(preferred.parent):
+        return str(preferred)
+
+    fallback_dir = get_user_data_dir()
+    if not _is_dir_writable(fallback_dir):
+        fallback_dir = Path(tempfile.gettempdir())
+    return str(fallback_dir / preferred.name)
+
+
+LOG_FILENAME = "generator.log"
+
+
+def get_log_path() -> str:
+    """Путь к лог-файлу приложения. Едина точка правды для main.py и GUI."""
+    return get_writable_path(LOG_FILENAME)
 
 
 def get_desktop_path() -> Path:

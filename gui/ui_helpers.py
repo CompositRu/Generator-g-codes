@@ -4,8 +4,50 @@
 Содержит вспомогательные функции для работы с Tkinter виджетами.
 '''
 
+import logging
+import os
+import subprocess
+import sys
 from tkinter import Tk, Entry, Canvas, PhotoImage, Frame, Scrollbar, NW, messagebox, VERTICAL, RIGHT, LEFT, Y, BOTH
-from utils.crossplatform_utils import get_resource_path
+from utils.crossplatform_utils import get_resource_path, get_log_path
+
+logger = logging.getLogger(__name__)
+
+
+def show_error(title: str, message: str = "", exc: BaseException = None):
+    """
+    Показывает ошибку пользователю, дописывая тип ошибки и путь к лог-файлу.
+
+    Пользователь работает со скомпилированным exe без консоли, поэтому
+    единственный способ разобрать проблему удалённо - попросить прислать лог.
+    """
+    parts = [message] if message else []
+    if exc is not None:
+        parts.append(f"{type(exc).__name__}: {exc}")
+
+    log_path = get_log_path()
+    if os.path.exists(log_path):
+        parts.append(f"Подробности в лог-файле:\n{log_path}")
+
+    messagebox.showerror(title, "\n\n".join(parts))
+
+
+def open_log_file():
+    """Открывает лог-файл в программе по умолчанию."""
+    log_path = get_log_path()
+    if not os.path.exists(log_path):
+        messagebox.showinfo("Лог-файл", f"Лог-файл ещё не создан:\n{log_path}")
+        return
+    try:
+        if hasattr(os, 'startfile'):  # Windows
+            os.startfile(log_path)
+        elif sys.platform == 'darwin':
+            subprocess.Popen(['open', log_path])
+        else:
+            subprocess.Popen(['xdg-open', log_path])
+    except Exception as e:
+        logger.exception("Не удалось открыть лог-файл %s", log_path)
+        messagebox.showinfo("Лог-файл", f"Откройте файл вручную:\n{log_path}\n\n{e}")
 
 
 def centered_win(win: Tk):
@@ -33,10 +75,12 @@ def show_image(canvas: Canvas, filename: str):
     img = None
     try:
         img = PhotoImage(file=get_resource_path('data/' + filename))
-    except:
+    except Exception as e:
+        logger.warning("Нет изображения головы %s: %s", filename, e)
         try:
             img = PhotoImage(file=get_resource_path('data/undefined.png'))
-        except:
+        except Exception as e2:
+            logger.error("Нет и запасного data/undefined.png: %s", e2)
             title = "Отсутствует изображение головы"
             message = (
                 "Нет файла изображения головы (200×200, .png) и файла undefined.png "

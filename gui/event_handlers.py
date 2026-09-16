@@ -4,11 +4,14 @@
 Содержит класс EventHandlers со всеми callback-функциями для UI событий.
 '''
 
+import logging
 from tkinter import BooleanVar, messagebox
 from gui.state import AppState
 from gui.data_manager import recursion_saver, write_to_json_file
-from gui.ui_helpers import show_image
+from gui.ui_helpers import show_image, show_error
 from utils.crossplatform_utils import get_resource_path
+
+logger = logging.getLogger(__name__)
 
 
 class EventHandlers:
@@ -189,7 +192,8 @@ class EventHandlers:
             coefficient_random_offsets = float(self.state.wd_left['Коэффициент случайных смещений'].get())
             is_random_order = bool(self.state.wd_left['Случайный порядок ударов'].get())
         except Exception as e:
-            messagebox.showerror("Не удалось прочитать числовые параметры.", str(e))
+            logger.exception("Не удалось прочитать параметры для визуализации")
+            show_error("Не удалось прочитать числовые параметры.", exc=e)
             return
 
         show_visualization(cell_size_x, cell_size_y, num_pitch, generate_nx_ny, nx, ny,

@@ -269,8 +269,8 @@ class HeadConfigDialog:
         try:
             # На linux системах tkinter не отображает иконку в title bar окна
             self.win.iconbitmap(get_resource_path('symbol.ico'))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("Иконка диалога игольниц не загружена: %s", e)
 
         self.win.grab_set()  # Блокирует другие окна Tkinter
         self.win.attributes('-topmost', 1)  # Окно поверх других

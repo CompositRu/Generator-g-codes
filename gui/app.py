@@ -4,6 +4,7 @@
 Содержит GeneratorApp для управления жизненным циклом приложения.
 '''
 
+import logging
 from tkinter import Tk, Frame, BooleanVar, messagebox, N, S
 
 from gui.state import AppState
@@ -11,7 +12,9 @@ from gui.data_manager import load_data_json, load_heads_json, migrate_heads_data
 from gui.widgets import (create_left_panel, create_right_panel_top,
                          create_right_panel_bottom, create_order_combobox)
 from gui.event_handlers import EventHandlers
-from gui.ui_helpers import centered_win, create_scrollable_frame
+from gui.ui_helpers import centered_win, create_scrollable_frame, show_error
+
+logger = logging.getLogger(__name__)
 
 
 class GeneratorApp:
@@ -32,7 +35,8 @@ class GeneratorApp:
             self._load_config()
             self._build_ui()
         except Exception as e:
-            messagebox.showerror('Ошибка инициализации', str(e))
+            logger.exception("Ошибка инициализации приложения")
+            show_error('Ошибка инициализации', exc=e)
             raise
 
     def _load_config(self):
@@ -141,16 +145,16 @@ class GeneratorApp:
             if isinstance(auto_var, BooleanVar):
                 auto_var.trace_add("write", lambda *args: callbacks['pattern_visibility']())
             callbacks['pattern_visibility']()
-        except KeyError:
-            pass
+        except KeyError as e:
+            logger.debug("Нет параметра для pattern_visibility: %s", e)
 
         try:
             probivka_var = self.state.wd_left["Пробивка"]["Пробивка с нарастанием глубины"]
             if isinstance(probivka_var, BooleanVar):
                 probivka_var.trace_add("write", lambda *args: callbacks['probivka_visibility']())
             callbacks['probivka_visibility']()
-        except KeyError:
-            pass
+        except KeyError as e:
+            logger.debug("Нет параметра для probivka_visibility: %s", e)
 
         # Центрируем окно
         centered_win(self.window)

@@ -5,11 +5,43 @@
 '''
 
 import json
+import logging
 from tkinter import BooleanVar, messagebox
 from tkinter.ttk import Combobox
 from os import rename as rename_file
 from os.path import exists as is_existed
 from utils.crossplatform_utils import get_resource_path
+
+logger = logging.getLogger(__name__)
+
+
+def _load_json_config(relative_path: str):
+    """
+    Загружает JSON-конфиг с понятным сообщением об ошибке.
+
+    Частый случай у пользователей exe: папку data/ не распаковали рядом с exe
+    или json побит правкой вручную. Без внятного текста это выглядит как
+    непонятный сбой при запуске.
+    """
+    path = get_resource_path(relative_path)
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        logger.error("Не найден файл конфигурации: %s", path)
+        raise RuntimeError(
+            f"Не найден файл конфигурации:\n{path}\n\n"
+            f"Папка data/ должна лежать рядом с программой."
+        ) from None
+    except json.JSONDecodeError as e:
+        logger.error("Повреждён файл конфигурации %s: %s", path, e)
+        raise RuntimeError(
+            f"Повреждён файл конфигурации:\n{path}\n\n"
+            f"Строка {e.lineno}, позиция {e.colno}: {e.msg}"
+        ) from None
+    except OSError as e:
+        logger.exception("Не удалось прочитать файл конфигурации %s", path)
+        raise RuntimeError(f"Не удалось прочитать файл:\n{path}\n\n{e}") from None
 
 
 def is_opened_file(filename):
@@ -96,8 +128,7 @@ def load_data_json():
     Returns:
         Словарь с данными конфигурации
     """
-    with open(get_resource_path('data/data.json'), 'r', encoding='utf-8-sig') as f:
-        return json.load(f)
+    return _load_json_config('data/data.json')
 
 
 def load_heads_json():
@@ -107,8 +138,7 @@ def load_heads_json():
     Returns:
         Словарь с конфигурацией игольниц
     """
-    with open(get_resource_path('data/heads.json'), 'r', encoding='utf-8-sig') as f:
-        return json.load(f)
+    return _load_json_config('data/heads.json')
 
 
 def migrate_heads_data(heads_dict: dict, data_dict: dict) -> dict:

@@ -4,11 +4,14 @@
 Содержит функции для построения левой и правой панелей приложения.
 '''
 
+import logging
 from tkinter import (Frame, Label, Entry, Checkbutton, Radiobutton, Button,
                       Canvas, IntVar, BooleanVar, N, S, W, E)
 from tkinter.ttk import Combobox
-from gui.ui_helpers import set_text, show_image
+from gui.ui_helpers import set_text, show_image, open_log_file
 from gui.tooltips import add_tooltip_by_name
+
+logger = logging.getLogger(__name__)
 
 
 def display_parameters_recursion(frame, data_dict, i_row):
@@ -198,7 +201,8 @@ def create_order_combobox(frame, order_list, selected_order):
     combo = Combobox(frame, width=18, values=order_list, state="readonly")
     try:
         combo.current(order_list.index(selected_order))
-    except Exception:
+    except Exception as e:
+        logger.warning("Неизвестный порядок рядов %r, берём первый: %s", selected_order, e)
         combo.current(0)
     combo.grid(columnspan=2, row=6, padx=50, sticky=E+W)
     add_tooltip_by_name(combo, "Порядок прохождения рядов")
@@ -275,5 +279,10 @@ def create_right_panel_bottom(frame, second_dict, filename,
 
     bt_generate = Button(frame, text='Генерировать g-code файл', bg='lime green', command=on_generate_callback)
     bt_generate.grid(columnspan=2, row=22, padx=3, pady=3, sticky=W+E)
+
+    # Лог нужен для разбора проблем у пользователей скомпилированной версии:
+    # консоли у exe нет, и это единственный способ достать подробности ошибки
+    bt_log = Button(frame, text='Показать лог', width=15, command=open_log_file)
+    bt_log.grid(column=0, row=23, padx=3, pady=(12, 3), sticky=W)
 
     return widget_dict

@@ -5,15 +5,18 @@
 с отображением прогресса.
 '''
 
+import logging
 import threading
 from tkinter import Toplevel, messagebox
 from tkinter.ttk import Progressbar
 from gui.state import AppState
 from gui.data_manager import recursion_saver
 from gui.validation import validate_generation_params
-from gui.ui_helpers import centered_win
+from gui.ui_helpers import centered_win, show_error
 from core import generate_G_codes_file, get_filename, get_message
 from utils.crossplatform_utils import get_resource_path
+
+logger = logging.getLogger(__name__)
 
 
 class GenerationController:
@@ -29,6 +32,7 @@ class GenerationController:
         """
         self.parent = parent
         self.state = state
+        self._progress_window = None
 
     def _get_data_for_generating(self):
         """
@@ -65,14 +69,15 @@ class GenerationController:
         try:
             # На linux системах tkinter не отображает иконку в title bar окна
             win.iconbitmap(get_resource_path('symbol.ico'))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("Иконка окна прогресса не загружена: %s", e)
 
         def window_deleted():
             # Блокируем закрытие, пока идёт генерация
             pass
 
         win.protocol('WM_DELETE_WINDOW', window_deleted)
+        self._progress_window = win
         bar = Progressbar(win, length=300)
         bar.pack()
         centered_win(win)
@@ -89,17 +94,24 @@ class GenerationController:
             bar: Progressbar виджет
             data_dict: Параметры генерации
         """
-        # Создаём функцию для отображения процесса на progressbar
+        # Создаём функцию для отображения процесса на progressbar.
+        # Tkinter не потокобезопасен, поэтому виджет трогаем только из главного
+        # потока - через after(). Прогресс приходит раз на слой, очередь не забьётся.
         def display_progress(progress):
-            bar['value'] = progress
+            win_with_progress.after(0, lambda: bar.configure(value=progress))
 
         # Генерируем
+        logger.info("Начало генерации: %s", get_filename(data_dict))
         try:
             result = generate_G_codes_file(data_dict, display_progress)
-        except BaseException as e:
-            win_with_progress.destroy()
-            messagebox.showerror('Всё. Херня. Звони Артёму', e)
+        except Exception as e:
+            # Полный traceback в лог - без него разобрать ошибку у пользователя невозможно
+            logger.exception("Ошибка при генерации G-кодов")
+            win_with_progress.after(0, self._on_generation_failed, e)
             return
+
+        logger.info("Генерация завершена: %s (время всех слоёв: %s)",
+                    get_filename(data_dict), result['work_time_str'])
 
         # Формируем сообщение с информацией
         message = f"Сгенерирован файл\n{get_filename(data_dict)}\n\n"
@@ -108,6 +120,24 @@ class GenerationController:
         message += f"Плотность пробивки: {result['density']:.2f} уд/кв.см\n\n"
         message += get_message(data_dict)
 
-        # Закрываем окно
-        win_with_progress.destroy()
+        win_with_progress.after(0, self._on_generation_done, message)
+
+    def _on_generation_failed(self, error: Exception):
+        """Показывает ошибку генерации. Вызывается в главном потоке через after()."""
+        self._close_progress_window()
+        show_error('Всё. Херня. Звони Артёму',
+                   'Не удалось сгенерировать G-code файл.', exc=error)
+
+    def _on_generation_done(self, message: str):
+        """Показывает результат генерации. Вызывается в главном потоке через after()."""
+        self._close_progress_window()
         messagebox.showinfo('Всё прошло удачно', message)
+
+    def _close_progress_window(self):
+        """Закрывает окно с прогрессом."""
+        if self._progress_window is not None:
+            try:
+                self._progress_window.destroy()
+            except Exception as e:
+                logger.debug("Окно прогресса уже закрыто: %s", e)
+            self._progress_window = None
