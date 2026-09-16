@@ -4,19 +4,30 @@
 Использует Plotly для построения интерактивного графика точек пробивки.
 '''
 
+import logging
+import os
+import subprocess
+import sys
+import webbrowser
+from pathlib import Path
 from tkinter import messagebox
 from core import get_nx_ny, get_result_offset_list
+from utils.crossplatform_utils import get_writable_path
+
+logger = logging.getLogger(__name__)
 
 try:
     import plotly.express as px
-except Exception:
+except Exception as e:
     px = None  # покажем понятную ошибку при попытке построения
+    logger.error("Не удалось импортировать plotly: %s", e)
 
 
 class VisualizationConfig:
     """Конфигурация для визуализации паттерна пробивки"""
-    INCLUDE_PLOTLYJS = 'cdn'  # 'cdn' - меньший размер файла, требует интернет
-                               # True - полный Plotly.js в файле (работает offline)
+    INCLUDE_PLOTLYJS = True  # True - полный Plotly.js внутри файла (~4.7 МБ), работает без интернета
+                             # 'cdn' - файл меньше (~40 КБ), но БЕЗ интернета страница будет пустой,
+                             #         а корпоративный прокси ломает проверку integrity у <script>
     OUTPUT_DIR = 'visualization'  # TODO: пока не применяется, файл сохраняется рядом со скриптом/exe
     OUTPUT_FILENAME = 'visualization_pattern.html'
 
@@ -35,6 +46,95 @@ def expand_with_neighbors(points, cell_size_x, cell_size_y):
                     continue  # пропускаем исходную точку
                 others.append([x + dx, y + dy])
     return others
+
+
+def log_windows_associations():
+    """
+    Пишет в лог, какие обработчики зарегистрированы в Windows.
+
+    Ключевой момент: webbrowser.open() отдаёт URL вида file:///... в ShellExecute,
+    а протокол file: в Windows регистрируют не все браузеры. Firefox регистрирует,
+    Edge - обычно нет, и тогда ShellExecute отвечает "нет приложения для этой
+    операции", webbrowser.open() молча возвращает False и ничего не открывается.
+    """
+    if not sys.platform.startswith('win'):
+        return
+    try:
+        import winreg
+    except Exception:
+        return
+
+    def read_default(root, path):
+        try:
+            with winreg.OpenKey(root, path) as key:
+                return winreg.QueryValueEx(key, "")[0]
+        except Exception as e:
+            return f"<не найдено: {type(e).__name__}>"
+
+    def read_value(root, path, name):
+        try:
+            with winreg.OpenKey(root, path) as key:
+                return winreg.QueryValueEx(key, name)[0]
+        except Exception as e:
+            return f"<не найдено: {type(e).__name__}>"
+
+    logger.info("Обработчик протокола file: %s",
+                read_default(winreg.HKEY_CLASSES_ROOT, r"file\shell\open\command"))
+    logger.info("Браузер по умолчанию (http): %s",
+                read_value(winreg.HKEY_CURRENT_USER,
+                           r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice",
+                           "ProgId"))
+    logger.info("Приложение для .html: %s",
+                read_value(winreg.HKEY_CURRENT_USER,
+                           r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.html\UserChoice",
+                           "ProgId"))
+
+
+def open_in_browser(path) -> bool:
+    """
+    Открывает файл в браузере. Возвращает True, если удалось.
+
+    Пробуем несколько способов по очереди: на Windows с Edge по умолчанию
+    webbrowser.open() молча возвращает False, потому что протокол file:
+    не зарегистрирован - нужен запасной путь через ассоциацию для .html.
+    """
+    abs_path = os.path.abspath(path)
+    uri = Path(abs_path).as_uri()  # корректно кодирует пробелы и кириллицу в пути
+
+    log_windows_associations()
+
+    # 1. Штатный способ - через протокол file:
+    try:
+        if webbrowser.open(uri):
+            logger.info("Браузер открыт через webbrowser.open: %s", uri)
+            return True
+        logger.warning("webbrowser.open вернул False (протокол file: не зарегистрирован?): %s", uri)
+    except Exception:
+        logger.exception("Ошибка webbrowser.open для %s", uri)
+
+    # 2. Windows: ассоциация для расширения .html (обычный путь, не URL)
+    if hasattr(os, 'startfile'):
+        try:
+            os.startfile(abs_path)
+            logger.info("Браузер открыт через os.startfile: %s", abs_path)
+            return True
+        except Exception:
+            logger.exception("Ошибка os.startfile для %s", abs_path)
+
+    # 3. Windows: последняя попытка - команда start оболочки
+    if sys.platform.startswith('win'):
+        try:
+            subprocess.Popen(
+                ['cmd', '/c', 'start', '', abs_path],
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            )
+            logger.info("Браузер открыт через cmd start: %s", abs_path)
+            return True
+        except Exception:
+            logger.exception("Ошибка cmd start для %s", abs_path)
+
+    logger.error("Не удалось открыть браузер ни одним из способов: %s", abs_path)
+    return False
 
 
 def _plot_offsets(points, num_pitch, cell_size_x, cell_size_y, title="Паттерн"):
@@ -106,14 +206,48 @@ def _plot_offsets(points, num_pitch, cell_size_x, cell_size_y, title="Патте
     fig.update_traces(mode="markers", marker=dict(size=12))
     fig.update_yaxes(scaleanchor="x", scaleratio=1) # одинаковый масштаб по X и Y
 
-    # Сохраняем HTML файл рядом со скриптом/exe и открываем в браузере
-    from utils.crossplatform_utils import get_resource_path
-    html_path = get_resource_path(VisualizationConfig.OUTPUT_FILENAME)
-    fig.write_html(
-        html_path,
-        include_plotlyjs=VisualizationConfig.INCLUDE_PLOTLYJS,
-        auto_open=True
-    )
+    # Сохраняем HTML файл и открываем в браузере
+    html_path = get_writable_path(VisualizationConfig.OUTPUT_FILENAME)
+    logger.info("Сохранение визуализации: %s (include_plotlyjs=%r, точек=%d)",
+                html_path, VisualizationConfig.INCLUDE_PLOTLYJS, len(xs_all))
+    try:
+        # auto_open=False: открываем сами, чтобы поймать и залогировать ошибку
+        fig.write_html(
+            html_path,
+            include_plotlyjs=VisualizationConfig.INCLUDE_PLOTLYJS,
+            auto_open=False
+        )
+    except Exception as e:
+        logger.exception("Не удалось сохранить файл визуализации: %s", html_path)
+        # Встроенный plotly.min.js может отсутствовать в exe-сборке - тогда
+        # пробуем вариант с CDN: он требует интернет, но лучше, чем ничего
+        if VisualizationConfig.INCLUDE_PLOTLYJS != 'cdn':
+            try:
+                logger.warning("Повторная попытка с include_plotlyjs='cdn'")
+                fig.write_html(html_path, include_plotlyjs='cdn', auto_open=False)
+            except Exception as e2:
+                logger.exception("Повторная попытка тоже не удалась")
+                messagebox.showerror(
+                    "Не удалось сохранить файл визуализации",
+                    f"Путь: {html_path}\n\n{type(e2).__name__}: {e2}"
+                )
+                return
+        else:
+            messagebox.showerror(
+                "Не удалось сохранить файл визуализации",
+                f"Путь: {html_path}\n\n{type(e).__name__}: {e}"
+            )
+            return
+
+    size_mb = os.path.getsize(html_path) / (1024 * 1024)
+    logger.info("Файл визуализации сохранён: %s (%.1f МБ)", html_path, size_mb)
+
+    if not open_in_browser(html_path):
+        messagebox.showwarning(
+            "Не удалось открыть браузер",
+            "Файл визуализации создан, но браузер не открылся автоматически.\n\n"
+            f"Откройте файл вручную:\n{html_path}"
+        )
 
 
 def get_true_form_for_word_sloy(n):
