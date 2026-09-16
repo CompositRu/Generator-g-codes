@@ -32,6 +32,7 @@ class GeneratorApp:
         self.window = master
         self.state = AppState()
         self.handlers = None
+        self._left_panel_data = {}
 
         try:
             self._load_config()
@@ -83,7 +84,10 @@ class GeneratorApp:
         except KeyError as ke:
             raise KeyError(f'В data.json файле не хватает параметра {ke}')
 
-        # Остальные данные остаются в data для левой панели
+        # Всё, что не разобрали выше, уходит на левую панель. Остаток держим здесь:
+        # иначе _build_ui пришлось бы перечитывать json и повторять этот же список
+        # исключений - так «Направление рядов» и попало сразу в обе панели.
+        self._left_panel_data = data
 
     def _build_ui(self):
         """Строит пользовательский интерфейс."""
@@ -105,14 +109,8 @@ class GeneratorApp:
         self.handlers = EventHandlers(self.state)
         callbacks = self.handlers.get_callbacks()
 
-        # Загружаем данные для левой панели
-        data = load_data_json()
-        data.pop("Имя файла")
-        for key in ["Случайный порядок ударов", "Случайные смещения", "Коэффициент случайных смещений",
-                    "Чередование направлений прохода слоя", "Автоматическая генерация имени файла",
-                    "Создание файла на рабочем столе", "Порядок прохождения рядов",
-                    "Задание размеров каркаса"]:
-            data.pop(key, None)
+        # Данные для левой панели - то, что осталось после разбора в _load_config
+        data = self._left_panel_data
 
         # Создаём левую панель
         self.state.wd_left, self.state.wd_labels = create_left_panel(
