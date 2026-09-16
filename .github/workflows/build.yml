@@ -68,8 +68,11 @@ jobs:
           # Fetch all tags from remote
           git fetch --tags
 
-          # Get all tags matching our pattern
-          $tags = git tag -l "build-*" | Sort-Object
+          # Get all tags matching our pattern, oldest first.
+          # Sort-Object orders strings alphabetically, but tags are named after the
+          # short SHA - that deleted the newest tag whenever its SHA sorted early
+          # (build-2ec7cfa did not survive its own build). Let git sort by date.
+          $tags = git tag -l "build-*" --sort=creatordate
 
           Write-Host "Found $($tags.Count) build tags"
 
