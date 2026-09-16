@@ -11,6 +11,14 @@ import random
 from math import ceil as round_to_greater, sqrt
 from typing import List, Tuple
 
+# Направление рядов - вдоль какой оси голова проходит ряд.
+# 'Сектора вдоль X' - старое (и единственное до версии 1.13) поведение:
+#     голова шагает вдоль X, ряды набираются по Y.
+# 'Сектора вдоль Y' - голова шагает вдоль Y, ряды набираются по X.
+ROW_DIRECTION_ALONG_X = 'Сектора вдоль X'
+ROW_DIRECTION_ALONG_Y = 'Сектора вдоль Y'
+ROW_DIRECTIONS = [ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y]
+
 
 def generate_offset_list(nx: int, ny: int,
                          cell_size_x: float, cell_size_y: float) -> List[List[float]]:
@@ -143,12 +151,12 @@ def check_nums_x_y_from_dict(data_dict: dict) -> bool:
     return check_nums_x_y(nx, ny, num_pitch)
 
 
-def get_ordered_list_of_rows(num_row_y: int, order: str) -> List[int]:
+def get_ordered_list_of_rows(num_rows: int, order: str) -> List[int]:
     """
     Возвращает список номеров рядов в заданном порядке прохождения.
 
     Args:
-        num_row_y: Количество рядов
+        num_rows: Количество рядов
         order: Тип порядка:
             - 'По очереди' — 0, 1, 2, 3, ...
             - 'Сначала чётные' — 1, 3, 5, ..., 0, 2, 4, ... (пользователь считает с 1, поэтому для него это 2, 4, 6, ..., 1, 3, 5, ...)
@@ -162,7 +170,7 @@ def get_ordered_list_of_rows(num_row_y: int, order: str) -> List[int]:
     Raises:
         KeyError: Если передан неизвестный тип порядка
     """
-    rows = list(range(num_row_y))
+    rows = list(range(num_rows))
 
     if order == 'По очереди':
         pass

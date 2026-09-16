@@ -210,6 +210,34 @@ def create_order_combobox(frame, order_list, selected_order):
     return combo
 
 
+def create_row_direction_combobox(frame, direction_list, selected_direction):
+    """
+    Создаёт комбобокс для выбора направления рядов.
+
+    Args:
+        frame: Родительский фрейм
+        direction_list: Список вариантов направления
+        selected_direction: Выбранное направление
+
+    Returns:
+        Combobox виджет
+    """
+    lbl = Label(frame, text="Направление рядов:", font=("Arial Bold", 10, "bold"))
+    lbl.grid(columnspan=2, row=7, pady=(8, 0))
+    add_tooltip_by_name(lbl, "Направление рядов")
+
+    combo = Combobox(frame, width=18, values=direction_list, state="readonly")
+    try:
+        combo.current(direction_list.index(selected_direction))
+    except Exception as e:
+        logger.warning("Неизвестное направление рядов %r, берём первое: %s", selected_direction, e)
+        combo.current(0)
+    combo.grid(columnspan=2, row=8, padx=50, sticky=E+W)
+    add_tooltip_by_name(combo, "Направление рядов")
+
+    return combo
+
+
 def create_right_panel_bottom(frame, second_dict, filename,
                                on_save_callback, on_setup_callback,
                                on_show_offsets_callback, on_generate_callback,

@@ -38,6 +38,8 @@ class PreheadParams:
     is_frame_by_dimensions: bool  # True = 'По габаритам', False = 'По шагам'
     work_time: str = ""  # Время работы файла на станке
     layer_time: str = ""  # Время работы над одним слоем
+    row_direction: str = ""  # Вдоль какой оси голова проходит ряд
+    order: str = ""  # Порядок прохождения рядов
 
 
 class GCodeFormatter:
@@ -93,6 +95,14 @@ class GCodeFormatter:
 
         self._write_info('Высота каркаса по Z', int(params.frame_height), w)
         self._write_empty_line()
+
+        # Как станок обходит каркас - оператору важно видеть это в файле
+        if params.row_direction:
+            self._write_info('Направление рядов', params.row_direction, w)
+        if params.order:
+            self._write_info('Порядок рядов', params.order, w)
+        if params.row_direction or params.order:
+            self._write_empty_line()
         self._write_info('Слои', params.amount_layers, w)
         self._write_info('Добивочные слои', params.amount_virtual_layers, w)
         self._write_empty_line()

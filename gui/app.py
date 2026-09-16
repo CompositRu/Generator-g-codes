@@ -7,10 +7,12 @@
 import logging
 from tkinter import Tk, Frame, BooleanVar, messagebox, N, S
 
+from core import ROW_DIRECTION_ALONG_X, ROW_DIRECTIONS
 from gui.state import AppState
 from gui.data_manager import load_data_json, load_heads_json, migrate_heads_data
 from gui.widgets import (create_left_panel, create_right_panel_top,
-                         create_right_panel_bottom, create_order_combobox)
+                         create_right_panel_bottom, create_order_combobox,
+                         create_row_direction_combobox)
 from gui.event_handlers import EventHandlers
 from gui.ui_helpers import centered_win, create_scrollable_frame, show_error
 
@@ -63,6 +65,17 @@ class GeneratorApp:
             order_param = data.pop("Порядок прохождения рядов")
             self.state.order_list = order_param["options"]
             self.state.selected_order = order_param["value"]
+
+            # Направление рядов - параметра нет в конфигурациях до 1.13,
+            # тогда подставляем прежнее поведение
+            direction_param = data.pop("Направление рядов", None)
+            if direction_param is None:
+                logger.info("В data.json нет параметра 'Направление рядов', "
+                            "используем прежнее поведение: %s", ROW_DIRECTION_ALONG_X)
+                direction_param = {"value": ROW_DIRECTION_ALONG_X,
+                                   "options": list(ROW_DIRECTIONS)}
+            self.state.row_direction_list = direction_param["options"]
+            self.state.selected_row_direction = direction_param["value"]
 
             frame_size_param = data.pop("Задание размеров каркаса")
             self.state.type_frame_size_list = frame_size_param["options"]
@@ -120,6 +133,11 @@ class GeneratorApp:
         # Создаём комбобокс порядка рядов
         self.state.wd_right["Комбобокс порядок рядов"] = create_order_combobox(
             right_desk, self.state.order_list, self.state.selected_order
+        )
+
+        # Создаём комбобокс направления рядов
+        self.state.wd_right["Комбобокс направление рядов"] = create_row_direction_combobox(
+            right_desk, self.state.row_direction_list, self.state.selected_row_direction
         )
 
         # Создаём правую панель (низ)

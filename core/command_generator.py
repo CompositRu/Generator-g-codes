@@ -14,7 +14,8 @@ from .commands import MoveCommand, PauseCommand, RawCommand, Layer
 
 logger = logging.getLogger(__name__)
 from .formatter import PreheadParams
-from .geometry import generate_offset_list, get_nx_ny, get_ordered_list_of_rows
+from .geometry import (generate_offset_list, get_nx_ny, get_ordered_list_of_rows,
+                       ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y)
 
 
 def r(x):
@@ -129,6 +130,15 @@ class CommandGenerator:
         else:
             self.order = order_value
 
+        # Направление рядов. В конфигурациях до версии 1.13 параметра нет -
+        # там подразумевается единственное тогдашнее поведение, ряды вдоль X
+        row_direction_value = d.get("Направление рядов", ROW_DIRECTION_ALONG_X)
+        if isinstance(row_direction_value, dict):
+            self.row_direction = row_direction_value["value"]
+        else:
+            self.row_direction = row_direction_value
+        self.is_rows_along_y = (self.row_direction == ROW_DIRECTION_ALONG_Y)
+
         # Вычисляем параметры паттерна, если необходимо
         if self.generate_nx_ny:
             self.nx, self.ny = get_nx_ny(self.num_pitch)
@@ -142,6 +152,15 @@ class CommandGenerator:
         if self.selected_type_frame_size == 'По габаритам':
             self.num_step_x = round_to_greater(self.frame_length_x / self.head_width_x)
             self.num_row_y = round_to_greater(self.frame_length_y / self.head_width_y)
+
+        # Раскладываем шаги головы на ряды и шаги внутри ряда.
+        # Ряд тянется вдоль одной оси, а набираются ряды по другой.
+        if self.is_rows_along_y:
+            self.num_rows = self.num_step_x   # рядов столько, сколько позиций по X
+            self.num_steps = self.num_row_y   # внутри ряда шагаем по Y
+        else:
+            self.num_rows = self.num_row_y    # рядов столько, сколько позиций по Y
+            self.num_steps = self.num_step_x  # внутри ряда шагаем по X
 
     def _move_cmd(self, x=None, y=None, z=None, f=None) -> MoveCommand:
         """
@@ -179,7 +198,7 @@ class CommandGenerator:
             random.shuffle(offset_list)
 
         # Формируем список с номерами рядов в порядке их прохождения
-        rows = get_ordered_list_of_rows(self.num_row_y, self.order)
+        rows = get_ordered_list_of_rows(self.num_rows, self.order)
 
         # Генерируем слои
         start_hit = 0
@@ -243,17 +262,21 @@ class CommandGenerator:
                                        y=r(self.layer_laying_position_y),
                                        f=self.speed_xy))
 
-        # Цикл рядов по Y
+        # Цикл рядов: по Y, если ряд тянется вдоль X, и наоборот
         for row in rows:
-            y = self.head_width_y * row
 
-            # Цикл шагов по Х
-            step_range = list(range(self.num_step_x))
+            # Цикл шагов внутри ряда
+            step_range = list(range(self.num_steps))
             if self.is_rotation_direction and (layer_idx + 1) % 2:
                 step_range = list(reversed(step_range))
 
             for step in step_range:
-                x = self.head_width_x * step
+                if self.is_rows_along_y:
+                    x = self.head_width_x * row
+                    y = self.head_width_y * step
+                else:
+                    x = self.head_width_x * step
+                    y = self.head_width_y * row
 
                 # Цикл микрошагов внутри ячейки между иглами
                 offset_range = offset_list[start_hit:finish_hit]
@@ -384,5 +407,7 @@ class CommandGenerator:
             coefficient_random_offsets=self.coefficient_random_offsets,
             is_frame_by_dimensions=(self.selected_type_frame_size == 'По габаритам'),
             work_time=work_time,
-            layer_time=layer_time
+            layer_time=layer_time,
+            row_direction=self.row_direction,
+            order=self.order
         )

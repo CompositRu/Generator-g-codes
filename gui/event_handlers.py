@@ -150,6 +150,11 @@ class EventHandlers:
             "options": self.state.order_list
         }
 
+        data_to_json["Направление рядов"] = {
+            "value": self.state.wd_right["Комбобокс направление рядов"].get(),
+            "options": self.state.row_direction_list
+        }
+
         frame_size_index = data_to_json.pop("Номер радиокнопки типа задания размера каркаса")
         data_to_json["Задание размеров каркаса"] = {
             "value": self.state.type_frame_size_list[frame_size_index],

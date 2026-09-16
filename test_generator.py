@@ -18,7 +18,10 @@ from core import (
     get_ordered_list_of_rows,
     check_nums_x_y_from_dict as check_nums_x_y,
     get_result_offset_list,
+    ROW_DIRECTION_ALONG_X,
+    ROW_DIRECTION_ALONG_Y,
 )
+from core.command_generator import CommandGenerator
 
 
 def parse_gcode_line(line: str) -> Tuple[str, str]:
@@ -581,6 +584,126 @@ class TestEdgeCases(unittest.TestCase):
                 os.remove(output_file)
             if os.path.exists(head_name) and not os.listdir(head_name):
                 os.rmdir(head_name)
+
+
+class TestRowDirection(unittest.TestCase):
+    """Тесты направления рядов: вдоль X (прежнее поведение) или вдоль Y."""
+
+    def setUp(self):
+        """Конфигурация с сеткой 3 сектора по X и 2 по Y, без рандомизации."""
+        self.data = {
+            "Количество слоёв": 1,
+            "Количество пустых слоёв": 0,
+            "Толщина слоя (мм)": 1,
+            "Расстояние от каркаса до головы перед ударом (мм)": 10,
+            "Скорость (мм/мин)": {
+                "Движение осей X и Y": 1000,
+                "Внедрение игл по Z": 1000,
+                "Извлечение игл по Z": 1000,
+            },
+            "Ускорение осей станка (мм/с²)": 300,
+            "Смена осей X↔Y": False,
+            "Пробивка": {
+                "Пробивка с нарастанием глубины": False,
+                "Начальная глубина удара (мм)": 5,
+                "Глубина удара (мм)": 10,
+            },
+            "Параметры паттерна": {
+                "Автоматическое определение формы паттерна": False,
+                "nx": 1, "ny": 1, "Кол-во ударов": 1,
+            },
+            "Позиция при ручной укладки слоя": {
+                "X": 0, "Y": -400, "Z": 100,
+                "Пауза в конце слоя (сек)": 0,
+                "Звуковой сигнал (сек)": 0,
+                "Режим звукового сигнала": "Непрерывный",
+                "Рост Z с каждым слоем": False,
+            },
+            "Количество шагов головы": {"X": 3, "Y": 2},
+            "Габариты каркаса": {"X": 100, "Y": 100},
+            "Случайный порядок ударов": False,
+            "Случайные смещения": False,
+            "Коэффициент случайных смещений": 0,
+            "Чередование направлений прохода слоя": False,
+            "Порядок прохождения рядов": "По очереди",
+            "Задание размеров каркаса": "По шагам головы",
+            "Игольницы (ИП головы)": {
+                "Тестовая": {"X": 1, "Y": 1, "needle_spacing_x": 10, "needle_spacing_y": 20},
+            },
+            "Выбранная игольница (ИП игольница)": "Тестовая",
+        }
+        self.home = (self.data["Позиция при ручной укладки слоя"]["X"],
+                     self.data["Позиция при ручной укладки слоя"]["Y"])
+
+    def _visited_points(self, data):
+        """Возвращает точки пробивки первого слоя в порядке обхода."""
+        points = []
+        for cmd in CommandGenerator(data).generate_layers()[0].commands:
+            x, y = getattr(cmd, 'x', None), getattr(cmd, 'y', None)
+            if x is not None and y is not None and (x, y) != self.home:
+                points.append((round(x), round(y)))
+        return points
+
+    def test_along_x_is_default_when_key_missing(self):
+        """Конфигурация без параметра ведёт себя как до появления настройки."""
+        without_key = self._visited_points(self.data)
+
+        self.data["Направление рядов"] = ROW_DIRECTION_ALONG_X
+        with_key = self._visited_points(self.data)
+
+        self.assertEqual(without_key, with_key)
+
+    def test_along_x_sweeps_x_then_changes_row(self):
+        """Вдоль X: голова проходит все позиции X, потом переходит на следующий ряд по Y."""
+        self.data["Направление рядов"] = ROW_DIRECTION_ALONG_X
+        self.assertEqual(
+            self._visited_points(self.data),
+            [(0, 0), (10, 0), (20, 0),
+             (0, 20), (10, 20), (20, 20)]
+        )
+
+    def test_along_y_sweeps_y_then_changes_row(self):
+        """Вдоль Y: голова проходит все позиции Y, потом переходит на следующий ряд по X."""
+        self.data["Направление рядов"] = ROW_DIRECTION_ALONG_Y
+        self.assertEqual(
+            self._visited_points(self.data),
+            [(0, 0), (0, 20),
+             (10, 0), (10, 20),
+             (20, 0), (20, 20)]
+        )
+
+    def test_both_directions_visit_same_points(self):
+        """Оба режима бьют в один набор точек, отличается только порядок."""
+        self.data["Направление рядов"] = ROW_DIRECTION_ALONG_X
+        along_x = self._visited_points(self.data)
+        self.data["Направление рядов"] = ROW_DIRECTION_ALONG_Y
+        along_y = self._visited_points(self.data)
+
+        self.assertNotEqual(along_x, along_y)
+        self.assertEqual(sorted(along_x), sorted(along_y))
+
+    def test_enum_dict_format_supported(self):
+        """Параметр принимается и в формате {value, options}, как в data.json."""
+        self.data["Направление рядов"] = {
+            "value": ROW_DIRECTION_ALONG_Y,
+            "options": [ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y],
+        }
+        generator = CommandGenerator(self.data)
+        self.assertTrue(generator.is_rows_along_y)
+        self.assertEqual(generator.num_rows, 3)   # рядов столько, сколько позиций по X
+        self.assertEqual(generator.num_steps, 2)  # внутри ряда шагаем по Y
+
+    def test_row_order_applies_to_new_row_axis(self):
+        """Порядок прохождения рядов применяется к рядам выбранного направления."""
+        self.data["Направление рядов"] = ROW_DIRECTION_ALONG_Y
+        self.data["Порядок прохождения рядов"] = "Сначала нечётные"
+        # 3 ряда по X -> порядок рядов 0, 2, 1
+        self.assertEqual(
+            self._visited_points(self.data),
+            [(0, 0), (0, 20),
+             (20, 0), (20, 20),
+             (10, 0), (10, 20)]
+        )
 
 
 class TestIntegrationWithReference(unittest.TestCase):

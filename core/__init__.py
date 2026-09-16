@@ -37,6 +37,9 @@ from .geometry import (
     check_nums_x_y,
     check_nums_x_y_from_dict,
     get_ordered_list_of_rows,
+    ROW_DIRECTION_ALONG_X,
+    ROW_DIRECTION_ALONG_Y,
+    ROW_DIRECTIONS,
     calculate_head_dimensions,
     calculate_steps_from_frame,
 )
@@ -74,6 +77,9 @@ __all__ = [
     'check_nums_x_y',
     'check_nums_x_y_from_dict',
     'get_ordered_list_of_rows',
+    'ROW_DIRECTION_ALONG_X',
+    'ROW_DIRECTION_ALONG_Y',
+    'ROW_DIRECTIONS',
     'calculate_head_dimensions',
     'calculate_steps_from_frame',
     # Validator

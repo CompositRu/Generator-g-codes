@@ -19,12 +19,14 @@ class AppState:
     # Данные конфигурации
     heads: dict = field(default_factory=dict)
     order_list: list = field(default_factory=list)
+    row_direction_list: list = field(default_factory=list)
     type_frame_size_list: list = field(default_factory=list)
     second_dict: dict = field(default_factory=dict)
     filename: str = ""
 
     # Выбранные значения
     selected_order: str = ""
+    selected_row_direction: str = ""
     selected_type_frame_size: str = ""
 
     def __repr__(self):
