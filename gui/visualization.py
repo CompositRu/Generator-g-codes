@@ -30,6 +30,7 @@ class VisualizationConfig:
                              #         а корпоративный прокси ломает проверку integrity у <script>
     OUTPUT_DIR = 'visualization'  # TODO: пока не применяется, файл сохраняется рядом со скриптом/exe
     OUTPUT_FILENAME = 'visualization_pattern.html'
+    SECTOR_ORDER_FILENAME = 'visualization_sector_order.html'
 
 
 def expand_with_neighbors(points, cell_size_x, cell_size_y):
@@ -137,6 +138,57 @@ def open_in_browser(path) -> bool:
     return False
 
 
+def save_and_open(fig, filename: str) -> None:
+    """
+    Сохраняет фигуру в HTML и открывает в браузере.
+
+    Общая для всех визуализаций: plotly.js встраивается в файл, чтобы
+    страница работала без интернета, а браузер открывается с проверкой
+    результата (см. open_in_browser).
+    """
+    html_path = get_writable_path(filename)
+    logger.info("Сохранение визуализации: %s (include_plotlyjs=%r)",
+                html_path, VisualizationConfig.INCLUDE_PLOTLYJS)
+    try:
+        # auto_open=False: открываем сами, чтобы поймать и залогировать ошибку
+        fig.write_html(
+            html_path,
+            include_plotlyjs=VisualizationConfig.INCLUDE_PLOTLYJS,
+            auto_open=False
+        )
+    except Exception as e:
+        logger.exception("Не удалось сохранить файл визуализации: %s", html_path)
+        # Встроенный plotly.min.js может отсутствовать в exe-сборке - тогда
+        # пробуем вариант с CDN: он требует интернет, но лучше, чем ничего
+        if VisualizationConfig.INCLUDE_PLOTLYJS != 'cdn':
+            try:
+                logger.warning("Повторная попытка с include_plotlyjs='cdn'")
+                fig.write_html(html_path, include_plotlyjs='cdn', auto_open=False)
+            except Exception as e2:
+                logger.exception("Повторная попытка тоже не удалась")
+                messagebox.showerror(
+                    "Не удалось сохранить файл визуализации",
+                    f"Путь: {html_path}\n\n{type(e2).__name__}: {e2}"
+                )
+                return
+        else:
+            messagebox.showerror(
+                "Не удалось сохранить файл визуализации",
+                f"Путь: {html_path}\n\n{type(e).__name__}: {e}"
+            )
+            return
+
+    size_mb = os.path.getsize(html_path) / (1024 * 1024)
+    logger.info("Файл визуализации сохранён: %s (%.1f МБ)", html_path, size_mb)
+
+    if not open_in_browser(html_path):
+        messagebox.showwarning(
+            "Не удалось открыть браузер",
+            "Файл визуализации создан, но браузер не открылся автоматически.\n\n"
+            f"Откройте файл вручную:\n{html_path}"
+        )
+
+
 def _plot_offsets(points, num_pitch, cell_size_x, cell_size_y, title="Паттерн"):
     """Рисует точки, окрашивая точки пробитые на одном слое (каждые num_pitch последовательных точек) в один цвет."""
 
@@ -206,48 +258,7 @@ def _plot_offsets(points, num_pitch, cell_size_x, cell_size_y, title="Патте
     fig.update_traces(mode="markers", marker=dict(size=12))
     fig.update_yaxes(scaleanchor="x", scaleratio=1) # одинаковый масштаб по X и Y
 
-    # Сохраняем HTML файл и открываем в браузере
-    html_path = get_writable_path(VisualizationConfig.OUTPUT_FILENAME)
-    logger.info("Сохранение визуализации: %s (include_plotlyjs=%r, точек=%d)",
-                html_path, VisualizationConfig.INCLUDE_PLOTLYJS, len(xs_all))
-    try:
-        # auto_open=False: открываем сами, чтобы поймать и залогировать ошибку
-        fig.write_html(
-            html_path,
-            include_plotlyjs=VisualizationConfig.INCLUDE_PLOTLYJS,
-            auto_open=False
-        )
-    except Exception as e:
-        logger.exception("Не удалось сохранить файл визуализации: %s", html_path)
-        # Встроенный plotly.min.js может отсутствовать в exe-сборке - тогда
-        # пробуем вариант с CDN: он требует интернет, но лучше, чем ничего
-        if VisualizationConfig.INCLUDE_PLOTLYJS != 'cdn':
-            try:
-                logger.warning("Повторная попытка с include_plotlyjs='cdn'")
-                fig.write_html(html_path, include_plotlyjs='cdn', auto_open=False)
-            except Exception as e2:
-                logger.exception("Повторная попытка тоже не удалась")
-                messagebox.showerror(
-                    "Не удалось сохранить файл визуализации",
-                    f"Путь: {html_path}\n\n{type(e2).__name__}: {e2}"
-                )
-                return
-        else:
-            messagebox.showerror(
-                "Не удалось сохранить файл визуализации",
-                f"Путь: {html_path}\n\n{type(e).__name__}: {e}"
-            )
-            return
-
-    size_mb = os.path.getsize(html_path) / (1024 * 1024)
-    logger.info("Файл визуализации сохранён: %s (%.1f МБ)", html_path, size_mb)
-
-    if not open_in_browser(html_path):
-        messagebox.showwarning(
-            "Не удалось открыть браузер",
-            "Файл визуализации создан, но браузер не открылся автоматически.\n\n"
-            f"Откройте файл вручную:\n{html_path}"
-        )
+    save_and_open(fig, VisualizationConfig.OUTPUT_FILENAME)
 
 
 def get_true_form_for_word_sloy(n):
@@ -293,3 +304,127 @@ def show_visualization(cell_size_x, cell_size_y, num_pitch, generate_nx_ny, nx, 
         title += "<br>- Случайные смещения для каждого удара вычисляются заного и не повторяются на каждом слое"
 
     _plot_offsets(points, num_pitch, cell_size_x, cell_size_y, title)
+
+
+def _sector_fill_color(fraction: float) -> str:
+    """
+    Цвет заливки сектора по его месту в очереди (0.0 - первый, 1.0 - последний).
+
+    Градиент держим светлым: чёрный номер читается на любой ячейке,
+    а тёмная рамка остаётся видна и на последних секторах.
+    """
+    # от почти белого (#eff6ff) к среднему синему (#60a5fa)
+    start = (239, 246, 255)
+    end = (96, 165, 250)
+    rgb = tuple(round(s + (e - s) * fraction) for s, e in zip(start, end))
+    return f'rgb({rgb[0]},{rgb[1]},{rgb[2]})'
+
+
+def show_sector_order(data_dict: dict) -> None:
+    """
+    Отображает визуализацию порядка обхода секторов.
+
+    Каждый сектор - прямоугольник размером с голову (расстояние между иглами
+    умноженное на количество игл). Вместе они образуют весь каркас. Внутри
+    каждого прямоугольника номер, показывающий очередь пробивки.
+
+    Порядок берётся из того же метода, которым пользуется генератор G-кода,
+    поэтому картинка не может разойтись с реальной программой.
+
+    Args:
+        data_dict: Полный словарь параметров генерации
+    """
+    if px is None:
+        messagebox.showerror(
+            "Plotly не установлен",
+            "Для визуализации необходимо установить пакет plotly:\n\npip install plotly",
+        )
+        return
+
+    import plotly.graph_objects as go
+    from core.command_generator import CommandGenerator
+
+    generator = CommandGenerator(data_dict)
+
+    width = generator.head_width_x
+    height = generator.head_width_y
+    is_reversed = generator.is_layer_reversed(0)
+    sectors = generator.get_sector_order(is_reversed)
+
+    logger.info("Визуализация порядка секторов: сетка %dx%d (%d секторов), %s, %s",
+                generator.num_step_x, generator.num_row_y, len(sectors),
+                generator.row_direction, generator.order)
+
+    if not sectors:
+        messagebox.showerror("Пусто", "Нет ни одного сектора для отображения.")
+        return
+
+    last = max(len(sectors) - 1, 1)
+    fig = go.Figure()
+
+    # Прямоугольники секторов и номера в их центрах
+    centers_x, centers_y, hover_texts = [], [], []
+    for position, (index_x, index_y) in enumerate(sectors):
+        fraction = position / last
+        x0, y0 = index_x * width, index_y * height
+        center_x, center_y = x0 + width / 2, y0 + height / 2
+
+        fig.add_shape(
+            type="rect",
+            x0=x0, y0=y0, x1=x0 + width, y1=y0 + height,
+            line=dict(color="#1e293b", width=1.5),
+            fillcolor=_sector_fill_color(fraction),
+            layer="below",
+        )
+        fig.add_annotation(
+            x=center_x, y=center_y,
+            text=f"<b>{position + 1}</b>",
+            showarrow=False,
+            font=dict(size=14, color="#111827"),
+        )
+
+        centers_x.append(center_x)
+        centers_y.append(center_y)
+        hover_texts.append(
+            f"Очередь: {position + 1} из {len(sectors)}<br>"
+            f"Сектор по X: {index_x + 1} из {generator.num_step_x}<br>"
+            f"Сектор по Y: {index_y + 1} из {generator.num_row_y}<br>"
+            f"Угол сектора: X={x0:.1f}, Y={y0:.1f} мм"
+        )
+
+    # Прозрачные точки в центрах - только ради подсказок при наведении
+    fig.add_trace(go.Scatter(
+        x=centers_x, y=centers_y,
+        mode="markers",
+        marker=dict(size=max(width, height) / 4 or 10, opacity=0),
+        hoverinfo="text",
+        hovertext=hover_texts,
+        showlegend=False,
+    ))
+
+    title = f"<b>Порядок обхода секторов: {generator.num_step_x}×{generator.num_row_y}"
+    title += f" = {len(sectors)} секторов</b>"
+    title += f"<br>- Направление рядов: {generator.row_direction}"
+    title += f"<br>- Порядок прохождения рядов: {generator.order}"
+    title += f"<br>- Размер сектора (голова {generator.needles_x}×{generator.needles_y} игл):"
+    title += f" {width:.1f} × {height:.1f} мм"
+    if generator.is_rotation_direction:
+        title += "<br>- Показан слой 1; чередование направлений включено,"
+        title += " на слое 2 обход внутри ряда идёт в обратную сторону"
+
+    fig.update_layout(
+        title=dict(text=title, y=0.97, yanchor="top"),
+        xaxis_title="X, мм",
+        yaxis_title="Y, мм",
+        plot_bgcolor="white",
+        showlegend=False,
+        # Заголовок из 4-5 строк, иначе наезжает на область графика
+        margin=dict(t=170, b=60, l=70, r=40),
+    )
+    fig.update_xaxes(range=[-width * 0.1, generator.num_step_x * width + width * 0.1],
+                     showgrid=False, zeroline=False, constrain="domain")
+    fig.update_yaxes(range=[-height * 0.1, generator.num_row_y * height + height * 0.1],
+                     showgrid=False, zeroline=False,
+                     scaleanchor="x", scaleratio=1, constrain="domain")
+
+    save_and_open(fig, VisualizationConfig.SECTOR_ORDER_FILENAME)

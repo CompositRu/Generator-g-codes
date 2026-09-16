@@ -20,6 +20,7 @@ from core import (
     get_result_offset_list,
     ROW_DIRECTION_ALONG_X,
     ROW_DIRECTION_ALONG_Y,
+    get_sector_indices,
 )
 from core.command_generator import CommandGenerator
 
@@ -704,6 +705,68 @@ class TestRowDirection(unittest.TestCase):
              (20, 0), (20, 20),
              (10, 0), (10, 20)]
         )
+
+
+class TestSectorIndices(unittest.TestCase):
+    """Тесты порядка обхода секторов - общего для генератора и визуализации."""
+
+    def test_along_x_is_row_major(self):
+        """Вдоль X: сначала все позиции X первого ряда, потом следующий ряд."""
+        self.assertEqual(
+            get_sector_indices(3, 2, 'По очереди', ROW_DIRECTION_ALONG_X),
+            [(0, 0), (1, 0), (2, 0),
+             (0, 1), (1, 1), (2, 1)]
+        )
+
+    def test_along_y_is_column_major(self):
+        """Вдоль Y: сначала все позиции Y первого ряда, потом следующий ряд."""
+        self.assertEqual(
+            get_sector_indices(3, 2, 'По очереди', ROW_DIRECTION_ALONG_Y),
+            [(0, 0), (0, 1),
+             (1, 0), (1, 1),
+             (2, 0), (2, 1)]
+        )
+
+    def test_reverse_steps_flips_inside_row_only(self):
+        """Чередование разворачивает обход внутри ряда, но не порядок рядов."""
+        self.assertEqual(
+            get_sector_indices(3, 2, 'По очереди', ROW_DIRECTION_ALONG_X, reverse_steps=True),
+            [(2, 0), (1, 0), (0, 0),
+             (2, 1), (1, 1), (0, 1)]
+        )
+
+    def test_row_order_is_applied(self):
+        """Порядок прохождения рядов меняет очередь рядов."""
+        self.assertEqual(
+            get_sector_indices(2, 3, 'Сначала нечётные', ROW_DIRECTION_ALONG_X),
+            [(0, 0), (1, 0),
+             (0, 2), (1, 2),
+             (0, 1), (1, 1)]
+        )
+
+    def test_covers_every_sector_once(self):
+        """Каждый сектор сетки встречается ровно один раз в любом режиме."""
+        for direction in (ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y):
+            for order in ('По очереди', 'Сначала чётные', 'Из центра', 'В центр'):
+                sectors = get_sector_indices(4, 3, order, direction)
+                self.assertEqual(len(sectors), 12, f"{direction} / {order}")
+                self.assertEqual(len(set(sectors)), 12, f"{direction} / {order}")
+
+    def test_matches_generator_traversal(self):
+        """Порядок совпадает с тем, что реально обходит генератор G-кода."""
+        data = TestRowDirection('test_along_x_sweeps_x_then_changes_row')
+        data.setUp()
+        config = data.data
+        config['Направление рядов'] = ROW_DIRECTION_ALONG_Y
+        generator = CommandGenerator(config)
+
+        expected = get_sector_indices(
+            config['Количество шагов головы']['X'],
+            config['Количество шагов головы']['Y'],
+            config['Порядок прохождения рядов'],
+            ROW_DIRECTION_ALONG_Y,
+        )
+        self.assertEqual(generator.get_sector_order(), expected)
 
 
 class TestIntegrationWithReference(unittest.TestCase):

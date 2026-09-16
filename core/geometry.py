@@ -190,6 +190,46 @@ def get_ordered_list_of_rows(num_rows: int, order: str) -> List[int]:
     return rows
 
 
+def get_sector_indices(num_step_x: int, num_row_y: int, order: str,
+                       row_direction: str,
+                       reverse_steps: bool = False) -> List[Tuple[int, int]]:
+    """
+    Возвращает индексы секторов в порядке их обхода головой.
+
+    Единый источник правды о порядке обхода: используется и генератором
+    G-кода, и визуализацией порядка секторов, чтобы они не разошлись.
+
+    Args:
+        num_step_x: Количество позиций головы по X
+        num_row_y: Количество позиций головы по Y
+        order: Порядок прохождения рядов (см. get_ordered_list_of_rows)
+        row_direction: ROW_DIRECTION_ALONG_X или ROW_DIRECTION_ALONG_Y
+        reverse_steps: Пройти шаги внутри ряда в обратную сторону
+            (чередование направлений прохода слоя)
+
+    Returns:
+        Список пар (индекс по X, индекс по Y) в порядке обхода
+    """
+    if row_direction == ROW_DIRECTION_ALONG_Y:
+        # Ряд тянется вдоль Y: рядов столько, сколько позиций по X
+        num_rows, num_steps = num_step_x, num_row_y
+    else:
+        num_rows, num_steps = num_row_y, num_step_x
+
+    steps = list(range(num_steps))
+    if reverse_steps:
+        steps = list(reversed(steps))
+
+    sectors = []
+    for row in get_ordered_list_of_rows(num_rows, order):
+        for step in steps:
+            if row_direction == ROW_DIRECTION_ALONG_Y:
+                sectors.append((row, step))
+            else:
+                sectors.append((step, row))
+    return sectors
+
+
 def calculate_head_dimensions(cell_size_x: float, cell_size_y: float,
                               needles_x: int, needles_y: int) -> Tuple[float, float]:
     """

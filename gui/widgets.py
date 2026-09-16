@@ -241,7 +241,8 @@ def create_row_direction_combobox(frame, direction_list, selected_direction):
 def create_right_panel_bottom(frame, second_dict, filename,
                                on_save_callback, on_setup_callback,
                                on_show_offsets_callback, on_generate_callback,
-                               on_filename_change_callback):
+                               on_filename_change_callback,
+                               on_show_sector_order_callback=None):
     """
     Создаёт нижнюю часть правой панели (опции и кнопки).
 
@@ -254,6 +255,7 @@ def create_right_panel_bottom(frame, second_dict, filename,
         on_show_offsets_callback: Callback для кнопки Показать точки
         on_generate_callback: Callback для кнопки Генерировать
         on_filename_change_callback: Callback для изменения автогенерации имени
+        on_show_sector_order_callback: Callback для кнопки Порядок секторов
 
     Returns:
         dict с виджетами
@@ -303,7 +305,13 @@ def create_right_panel_bottom(frame, second_dict, filename,
     widget_dict["Имя файла"] = text_field2
 
     bt_show = Button(frame, text="Показать точки", bg="deep sky blue", command=on_show_offsets_callback)
-    bt_show.grid(columnspan=2, row=21, padx=3, pady=3, sticky=W+E)
+    bt_show.grid(columnspan=2, row=20, padx=3, pady=3, sticky=W+E)
+
+    if on_show_sector_order_callback is not None:
+        bt_sectors = Button(frame, text="Показать порядок секторов", bg="deep sky blue",
+                            command=on_show_sector_order_callback)
+        bt_sectors.grid(columnspan=2, row=21, padx=3, pady=3, sticky=W+E)
+        add_tooltip_by_name(bt_sectors, "Показать порядок секторов")
 
     bt_generate = Button(frame, text='Генерировать g-code файл', bg='lime green', command=on_generate_callback)
     bt_generate.grid(columnspan=2, row=22, padx=3, pady=3, sticky=W+E)

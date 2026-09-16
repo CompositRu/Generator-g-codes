@@ -8,13 +8,13 @@
 import logging
 import random
 from math import ceil as round_to_greater
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Tuple
 
 from .commands import MoveCommand, PauseCommand, RawCommand, Layer
 
 logger = logging.getLogger(__name__)
 from .formatter import PreheadParams
-from .geometry import (generate_offset_list, get_nx_ny, get_ordered_list_of_rows,
+from .geometry import (generate_offset_list, get_nx_ny, get_sector_indices,
                        ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y)
 
 
@@ -179,6 +179,23 @@ class CommandGenerator:
             return MoveCommand(x=y, y=x, z=z, f=f)
         return MoveCommand(x=x, y=y, z=z, f=f)
 
+    def get_sector_order(self, is_reversed: bool = False) -> List[Tuple[int, int]]:
+        """
+        Возвращает индексы секторов в порядке обхода головой.
+
+        Args:
+            is_reversed: Пройти шаги внутри ряда в обратную сторону
+
+        Returns:
+            Список пар (индекс по X, индекс по Y)
+        """
+        return get_sector_indices(self.num_step_x, self.num_row_y,
+                                  self.order, self.row_direction, is_reversed)
+
+    def is_layer_reversed(self, layer_idx: int) -> bool:
+        """Развёрнут ли обход внутри ряда на данном слое (0-based)."""
+        return bool(self.is_rotation_direction and (layer_idx + 1) % 2)
+
     def generate_layers(self) -> List[Layer]:
         """
         Генерирует все слои с командами.
@@ -197,9 +214,6 @@ class CommandGenerator:
         if self.is_random_order:
             random.shuffle(offset_list)
 
-        # Формируем список с номерами рядов в порядке их прохождения
-        rows = get_ordered_list_of_rows(self.num_rows, self.order)
-
         # Генерируем слои
         start_hit = 0
         finish_hit = self.num_pitch
@@ -208,7 +222,7 @@ class CommandGenerator:
         for layer_idx in range(total_layers):
             is_virtual = layer_idx >= self.amount_layers
             layer = self._generate_single_layer(
-                layer_idx, is_virtual, offset_list, rows,
+                layer_idx, is_virtual, offset_list,
                 start_hit, finish_hit
             )
             layers.append(layer)
@@ -224,7 +238,7 @@ class CommandGenerator:
         return layers
 
     def _generate_single_layer(self, layer_idx: int, is_virtual: bool,
-                               offset_list: List, rows: List[int],
+                               offset_list: List,
                                start_hit: int, finish_hit: int) -> Layer:
         """
         Генерирует команды для одного слоя.
@@ -233,7 +247,6 @@ class CommandGenerator:
             layer_idx: Индекс слоя (0-based)
             is_virtual: True если виртуальный (холостой) слой
             offset_list: Список смещений паттерна
-            rows: Порядок прохождения рядов
             start_hit: Начальный индекс в offset_list
             finish_hit: Конечный индекс в offset_list
 
@@ -262,42 +275,34 @@ class CommandGenerator:
                                        y=r(self.layer_laying_position_y),
                                        f=self.speed_xy))
 
-        # Цикл рядов: по Y, если ряд тянется вдоль X, и наоборот
-        for row in rows:
+        # Чередование направлений прохода слоя разворачивает обход внутри ряда
+        is_reversed = self.is_layer_reversed(layer_idx)
 
-            # Цикл шагов внутри ряда
-            step_range = list(range(self.num_steps))
-            if self.is_rotation_direction and (layer_idx + 1) % 2:
-                step_range = list(reversed(step_range))
+        # Цикл секторов в порядке обхода
+        for index_x, index_y in self.get_sector_order(is_reversed):
+            x = self.head_width_x * index_x
+            y = self.head_width_y * index_y
 
-            for step in step_range:
-                if self.is_rows_along_y:
-                    x = self.head_width_x * row
-                    y = self.head_width_y * step
-                else:
-                    x = self.head_width_x * step
-                    y = self.head_width_y * row
+            # Цикл микрошагов внутри ячейки между иглами
+            offset_range = offset_list[start_hit:finish_hit]
+            if is_reversed:
+                offset_range = list(reversed(offset_range))
 
-                # Цикл микрошагов внутри ячейки между иглами
-                offset_range = offset_list[start_hit:finish_hit]
-                if self.is_rotation_direction and (layer_idx + 1) % 2:
-                    offset_range = list(reversed(offset_range))
+            for offs_x, offs_y in offset_range:
+                current_x = x + offs_x
+                current_y = y + offs_y
 
-                for offs_x, offs_y in offset_range:
-                    current_x = x + offs_x
-                    current_y = y + offs_y
+                # Если выбран чекбокс "случайные смещения"
+                if self.is_random_offsets:
+                    current_x += self.coefficient_random_offsets * (random.random() - 0.5) * 2
+                    current_y += self.coefficient_random_offsets * (random.random() - 0.5) * 2
 
-                    # Если выбран чекбокс "случайные смещения"
-                    if self.is_random_offsets:
-                        current_x += self.coefficient_random_offsets * (random.random() - 0.5) * 2
-                        current_y += self.coefficient_random_offsets * (random.random() - 0.5) * 2
-
-                    commands.append(self._move_cmd(x=r(current_x), y=r(current_y),
-                                                   f=self.speed_xy))
-                    commands.append(self._move_cmd(z=r(z_offset - needle_depth),
-                                                   f=self.speed_z_insert))
-                    commands.append(self._move_cmd(z=r(self.dist_to_material + z_offset),
-                                                   f=self.speed_z_extract))
+                commands.append(self._move_cmd(x=r(current_x), y=r(current_y),
+                                               f=self.speed_xy))
+                commands.append(self._move_cmd(z=r(z_offset - needle_depth),
+                                               f=self.speed_z_insert))
+                commands.append(self._move_cmd(z=r(self.dist_to_material + z_offset),
+                                               f=self.speed_z_extract))
 
         # Выезд на позицию для укладки слоя
         commands.append(self._move_cmd(z=r(z_layer_position), f=self.speed_z_extract))

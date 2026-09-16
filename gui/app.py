@@ -151,7 +151,8 @@ class GeneratorApp:
         wd_right_bottom = create_right_panel_bottom(
             right_desk, self.state.second_dict, self.state.filename,
             callbacks['save'], callbacks['setup'], callbacks['show_offsets'],
-            callbacks['generate'], callbacks['filename_visibility']
+            callbacks['generate'], callbacks['filename_visibility'],
+            callbacks['show_sector_order']
         )
 
         self.state.wd_left = {**self.state.wd_left, **wd_right_bottom}

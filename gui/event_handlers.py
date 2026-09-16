@@ -42,6 +42,7 @@ class EventHandlers:
             'save': self.on_save,
             'setup': self.on_setup,
             'show_offsets': self.on_show_offsets,
+            'show_sector_order': self.on_show_sector_order,
             'generate': self.on_generate,
         }
 
@@ -203,6 +204,27 @@ class EventHandlers:
 
         show_visualization(cell_size_x, cell_size_y, num_pitch, generate_nx_ny, nx, ny,
                            is_random_offsets, coefficient_random_offsets, is_random_order)
+
+    def on_show_sector_order(self):
+        """Показывает визуализацию порядка обхода секторов."""
+        from gui.generation import GenerationController
+        from gui.visualization import show_sector_order
+
+        # Берём тот же словарь параметров, что уходит в генератор, чтобы
+        # картинка считалась ровно по тем же данным
+        controller = GenerationController(None, self.state)
+        try:
+            data_dict = controller._get_data_for_generating()
+        except Exception as e:
+            logger.exception("Не удалось собрать параметры для визуализации секторов")
+            show_error("Не удалось прочитать параметры", exc=e)
+            return
+
+        try:
+            show_sector_order(data_dict)
+        except Exception as e:
+            logger.exception("Не удалось построить визуализацию порядка секторов")
+            show_error("Не удалось построить визуализацию", exc=e)
 
     def on_generate(self):
         """Запускает генерацию G-кодов."""
