@@ -42,6 +42,9 @@ class CommandGenerator:
         self._data = data_dict
         self._parse_parameters()
 
+        # Предупреждение про паузу пишем один раз за генерацию, а не на каждом слое
+        self._pause_warning_logged = False
+
     def _parse_parameters(self) -> None:
         """Извлекает и вычисляет все необходимые параметры."""
         d = self._data
@@ -284,11 +287,16 @@ class CommandGenerator:
         signal_sec = self.sound_signal_duration
 
         if signal_sec > 0 and signal_sec > pause_sec:
-            logger.warning(
-                "Время звукового сигнала (%.1f сек) больше паузы в конце слоя (%.1f сек). "
-                "Пауза увеличена до %.1f сек.",
-                signal_sec, pause_sec, signal_sec
-            )
+            # Предупреждаем один раз за генерацию, а не на каждом слое:
+            # при 200 слоях это 200 одинаковых строк, вытесняющих из лога
+            # всё остальное
+            if not self._pause_warning_logged:
+                logger.warning(
+                    "Время звукового сигнала (%.1f сек) больше паузы в конце слоя (%.1f сек). "
+                    "Пауза увеличена до %.1f сек для всех слоёв.",
+                    signal_sec, pause_sec, signal_sec
+                )
+                self._pause_warning_logged = True
             pause_sec = signal_sec
 
         if signal_sec > 0:
