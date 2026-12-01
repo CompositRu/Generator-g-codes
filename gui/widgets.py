@@ -184,7 +184,7 @@ def create_right_panel_top(frame, heads):
 
 
 def create_traversal_controls(frame, settings, on_change, on_rotate):
-    """Создаёт настройки двух ролей обхода, сводку и совместный поворот."""
+    """Создаёт настройки двух ролей обхода и кнопку совместного поворота."""
     widgets = {}
     selected = (settings.direction, settings.within_order, settings.between_order)
     for index, (key, value) in enumerate(zip(NEW_KEYS, selected)):
@@ -202,13 +202,9 @@ def create_traversal_controls(frame, settings, on_change, on_rotate):
         add_tooltip_by_name(combo, key)
         widgets[key] = combo
 
-    summary = Label(frame, text="", justify="left", anchor=W, wraplength=330)
-    summary.grid(columnspan=2, row=11, padx=10, pady=(8, 4), sticky=W+E)
-    widgets['Сводка обхода'] = summary
-
-    rotate_label = 'Повернуть игольницу и каркас на 90°'
-    rotate = Button(frame, text=rotate_label, command=on_rotate)
-    rotate.grid(columnspan=2, row=12, padx=3, pady=(0, 8), sticky=W+E)
+    rotate_label = 'Повернуть игольницу, каркас и направление полос'
+    rotate = Button(frame, text=rotate_label, command=on_rotate, wraplength=310)
+    rotate.grid(columnspan=2, row=11, padx=3, pady=(8, 8), sticky=W+E)
     add_tooltip_by_name(rotate, rotate_label)
     widgets[rotate_label] = rotate
     return widgets

@@ -1,14 +1,19 @@
 """Проверки сериализации и поворота на настоящих скрытых Tk-виджетах."""
 
 from copy import deepcopy
+from dataclasses import replace
 import tkinter as tk
 from tkinter.ttk import Combobox
 import unittest
 from unittest.mock import patch
 
 from core.command_generator import CommandGenerator
+from core.geometry import ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y
 from core.traversal import (
+    DIRECTION_AUTO,
     DIRECTION_OPTIONS,
+    DIRECTION_X,
+    DIRECTION_Y,
     NEW_KEYS,
     ORDER_CENTER,
     ORDER_OPTIONS,
@@ -16,6 +21,7 @@ from core.traversal import (
 )
 from gui.event_handlers import EventHandlers
 from gui.generation import GenerationController
+from gui.app import GeneratorApp
 from gui.state import AppState
 from test_traversal import make_config, punch_points
 
@@ -93,10 +99,32 @@ class TestTraversalUI(unittest.TestCase):
         head_combo = Combobox(self.container, values=list(state.heads["Игольницы (ИП головы)"]), state="readonly")
         head_combo.set(state.heads["Выбранная игольница (ИП игольница)"])
         state.wd_right["Комбобокс выбор головы"] = head_combo
-        state.wd_right["Сводка обхода"] = tk.Label(self.container)
         state.wd_right["Полотно"] = tk.Canvas(self.container)
         state.wd_right["Лейблы с количеством игл"] = [tk.Label(self.container), tk.Label(self.container)]
         return state
+
+    def _app(self, config):
+        """Загружает настоящую форму без чтения пользовательских файлов и изображений."""
+        head_keys = ("Игольницы (ИП головы)", "Выбранная игольница (ИП игольница)")
+        heads = {key: deepcopy(config[key]) for key in head_keys}
+        data = {key: deepcopy(value) for key, value in config.items() if key not in head_keys}
+        data["Задание размеров каркаса"] = {
+            "value": config["Задание размеров каркаса"],
+            "options": ["По шагам головы", "По габаритам"],
+        }
+        signal = data["Позиция при ручной укладки слоя"]["Режим звукового сигнала"]
+        data["Позиция при ручной укладки слоя"]["Режим звукового сигнала"] = {
+            "value": signal, "options": [signal],
+        }
+        window = tk.Toplevel(self.root)
+        window.withdraw()
+        self.addCleanup(window.destroy)
+        with patch("gui.app.load_data_json", return_value=data), \
+                patch("gui.app.load_heads_json", return_value=heads), \
+                patch("gui.widgets.show_image"), patch("gui.app.centered_win"):
+            app = GeneratorApp(window)
+        window.update_idletasks()
+        return app
 
     def _saved_data(self, state):
         with patch("gui.event_handlers.write_to_json_file") as write:
@@ -156,26 +184,77 @@ class TestTraversalUI(unittest.TestCase):
         self.assertNotIn("Направление рядов", saved)
 
     def test_joint_rotation_updates_geometry_and_keeps_role_settings_without_saving(self):
+        for direction, legacy in (
+            (DIRECTION_AUTO, False), (DIRECTION_X, False), (DIRECTION_Y, False),
+            (DIRECTION_X, True), (DIRECTION_Y, True),
+        ):
+            with self.subTest(direction=direction, legacy=legacy):
+                config = make_config()
+                config["Направление полос"] = direction
+                config["Игольницы (ИП головы)"]["Г1"]["needle_spacing_y"] = 10
+                if legacy:
+                    for key in NEW_KEYS:
+                        config.pop(key)
+                    config["Направление рядов"] = (ROW_DIRECTION_ALONG_X if direction == DIRECTION_X
+                                                   else ROW_DIRECTION_ALONG_Y)
+                    config["Порядок прохождения рядов"] = "Сначала нечётные"
+                    config["Чередование направлений прохода слоя"] = True
+                state = self._state(config)
+                original_settings = state.read_traversal_settings()
+                original_head = deepcopy(state.heads["Игольницы (ИП головы)"]["Г1"])
+                handlers = EventHandlers(state)
+                with patch("gui.event_handlers.show_image"), patch("gui.event_handlers.write_to_json_file") as write:
+                    handlers.on_rotate_head_and_frame()
+                    rotated = state.heads["Игольницы (ИП головы)"]["Г1"]
+                    self.assertEqual((rotated["X"], rotated["Y"]), (4, 33))
+                    self.assertEqual((rotated["needle_spacing_x"], rotated["needle_spacing_y"]), (10, 8))
+                    self.assertEqual([state.wd_left["Габариты каркаса"][axis].get() for axis in ("X", "Y")],
+                                     ["150", "700"])
+                    self.assertEqual([state.wd_left["Количество шагов головы"][axis].get() for axis in ("X", "Y")],
+                                     ["5", "3"])
+                    flipped = (DIRECTION_AUTO if direction == DIRECTION_AUTO else
+                               DIRECTION_Y if direction == DIRECTION_X else DIRECTION_X)
+                    self.assertEqual(state.read_traversal_settings(), replace(original_settings, direction=flipped))
+                    self.assertEqual(state.wd_right["Направление полос"].get(), flipped)
+                    handlers.on_rotate_head_and_frame()
+                    self.assertEqual(state.heads["Игольницы (ИП головы)"]["Г1"], original_head)
+                    self.assertEqual(state.read_traversal_settings(), original_settings)
+                    write.assert_not_called()
+
+    def test_controls_keep_auto_and_rotation_button_without_summary(self):
         config = make_config()
-        config["Игольницы (ИП головы)"]["Г1"]["needle_spacing_y"] = 10
-        state = self._state(config)
-        original_settings = state.read_traversal_settings()
-        original_head = deepcopy(state.heads["Игольницы (ИП головы)"]["Г1"])
-        handlers = EventHandlers(state)
-        with patch("gui.event_handlers.show_image"), patch("gui.event_handlers.write_to_json_file") as write:
-            handlers.on_rotate_head_and_frame()
-            rotated = state.heads["Игольницы (ИП головы)"]["Г1"]
-            self.assertEqual((rotated["X"], rotated["Y"]), (4, 33))
-            self.assertEqual((rotated["needle_spacing_x"], rotated["needle_spacing_y"]), (10, 8))
-            self.assertEqual([state.wd_left["Габариты каркаса"][axis].get() for axis in ("X", "Y")],
-                             ["150", "700"])
-            self.assertEqual([state.wd_left["Количество шагов головы"][axis].get() for axis in ("X", "Y")],
-                             ["5", "3"])
-            self.assertEqual(state.read_traversal_settings(), original_settings)
-            handlers.on_rotate_head_and_frame()
-            self.assertEqual(state.heads["Игольницы (ИП головы)"]["Г1"], original_head)
-            self.assertEqual(state.read_traversal_settings(), original_settings)
-            write.assert_not_called()
+        app = self._app(config)
+        direction = app.state.wd_right["Направление полос"]
+        self.assertEqual(tuple(direction["values"]), (DIRECTION_AUTO, DIRECTION_X, DIRECTION_Y))
+        self.assertEqual(direction.get(), DIRECTION_AUTO)
+        self.assertNotIn("Сводка обхода", app.state.wd_right)
+        buttons = [widget for widget in app.state.wd_right.values() if isinstance(widget, tk.Button)]
+        texts = [" ".join(widget.cget("text").split()) for widget in buttons]
+        self.assertIn("Повернуть игольницу, каркас и направление полос", texts)
+
+    def test_auto_rotation_recalculates_axis_without_replacing_auto_setting(self):
+        config = make_config()
+        app = self._app(config)
+        state = app.state
+        initial = CommandGenerator(GenerationController(None, state)._get_data_for_generating())
+        self.assertEqual(initial.pass_direction, DIRECTION_Y)
+        buttons = [widget for widget in state.wd_right.values() if isinstance(widget, tk.Button)]
+        rotate = next(widget for widget in buttons
+                      if "направление полос" in " ".join(widget.cget("text").split()))
+        with patch("gui.event_handlers.show_image"):
+            rotate.invoke()
+            rotated = CommandGenerator(GenerationController(None, state)._get_data_for_generating())
+            self.assertEqual(rotated.pass_direction, DIRECTION_X)
+            self.assertEqual((rotated.num_passes, rotated.sectors_per_pass), (3, 5))
+            self.assertEqual(state.wd_right["Направление полос"].get(), DIRECTION_AUTO)
+            rotate.invoke()
+        restored = CommandGenerator(GenerationController(None, state)._get_data_for_generating())
+        self.assertEqual(restored.pass_direction, DIRECTION_Y)
+        self.assertEqual(punch_points(restored), punch_points(initial))
+        saved = self._saved_data(state)
+        self.assertEqual(saved["Направление полос"]["value"], DIRECTION_AUTO)
+        self.assertEqual(tuple(saved["Направление полос"]["options"]),
+                         (DIRECTION_AUTO, DIRECTION_X, DIRECTION_Y))
 
 
 if __name__ == "__main__":

@@ -145,9 +145,6 @@ class GeneratorApp:
             for entry in self.state.wd_left[group].values():
                 entry.bind('<KeyRelease>', callbacks['traversal_geometry_change'], add='+')
                 entry.bind('<FocusOut>', callbacks['traversal_geometry_change'], add='+')
-        swap_axes = self.state.wd_left.get('Смена осей X↔Y')
-        if isinstance(swap_axes, BooleanVar):
-            swap_axes.trace_add('write', lambda *args: callbacks['traversal_geometry_change']())
         callbacks['traversal_geometry_change']()
 
         # Настраиваем trace callbacks для автоматической смены видимости

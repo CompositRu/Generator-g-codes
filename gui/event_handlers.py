@@ -5,10 +5,11 @@
 '''
 
 import logging
+from dataclasses import replace
 from math import ceil, isfinite
 from tkinter import BooleanVar, TclError, messagebox
-from core.traversal import (DIRECTION_AUTO, DIRECTION_X, ORDER_OPTIONS,
-                            ORDER_SEQUENTIAL, resolve_direction)
+from core.traversal import (DIRECTION_AUTO, DIRECTION_X, DIRECTION_Y, ORDER_OPTIONS,
+                            resolve_direction)
 from gui.state import AppState
 from gui.data_manager import recursion_saver, write_to_json_file
 from gui.ui_helpers import show_image, show_error
@@ -162,10 +163,7 @@ class EventHandlers:
         self.on_traversal_geometry_change()
 
     def on_traversal_geometry_change(self, event=None):
-        """Обновляет сводку без диалогов при временно пустых числовых полях."""
-        summary = self.state.wd_right.get('Сводка обхода')
-        if summary is None:
-            return
+        """Обновляет доступность порядков по текущей геометрии полос."""
         try:
             settings = self.state.read_traversal_settings()
             head_name = self.state.wd_right['Комбобокс выбор головы'].get()
@@ -190,30 +188,17 @@ class EventHandlers:
             along_x = direction == DIRECTION_X
             passes = count_y if along_x else count_x
             sectors = count_x if along_x else count_y
-            within_axis, between_axis = ('X', 'Y') if along_x else ('Y', 'X')
             self.state.wd_right['Обход внутри полосы'].config(
                 state='disabled' if sectors == 1 else 'readonly')
             self.state.wd_right['Порядок полос'].config(
                 state='disabled' if passes == 1 else 'readonly')
-            prefix = 'Авто: ' if settings.direction == DIRECTION_AUTO else ''
-            text = (f'{prefix}{direction}. Полос: {passes}; секторов в полосе: {sectors}.\n'
-                    f'Оси каркаса: внутри полосы — {within_axis}, порядок полос — {between_axis}.\n')
-            if settings.legacy:
-                alternation = 'включено' if settings.legacy_alternation else 'выключено'
-                text += f'Прежняя схема. Чередование между слоями {alternation}.'
-            elif settings.within_order == ORDER_SEQUENTIAL:
-                text += 'Направление автоматически чередуется между слоями.'
-            else:
-                text += 'Каждый слой начинается из середины полосы.'
-            swap_axes = self.state.wd_left.get('Смена осей X↔Y')
-            if swap_axes is not None and swap_axes.get():
-                text += '\nВ командах станка оси X и Y переставлены.'
-            summary.config(text=text)
         except (KeyError, ValueError, TypeError, IndexError, OverflowError, TclError):
-            summary.config(text='Задайте положительные размеры игольницы и каркаса или число шагов.')
+            # Поля могут быть временно пустыми, пока пользователь вводит число.
+            return
 
     def on_rotate_head_and_frame(self):
-        """Совместно поворачивает геометрию, сохраняя правила ролей и диск."""
+        """Поворачивает геометрию и явное направление, сохраняя правила ролей."""
+        settings = self.state.read_traversal_settings()
         head_name = self.state.wd_right['Комбобокс выбор головы'].get()
         head = self.state.heads['Игольницы (ИП головы)'][head_name]
         head['X'], head['Y'] = head['Y'], head['X']
@@ -227,6 +212,10 @@ class EventHandlers:
             entries['X'].insert(0, old_y)
             entries['Y'].delete(0, 'end')
             entries['Y'].insert(0, old_x)
+        if settings.direction != DIRECTION_AUTO:
+            direction = DIRECTION_Y if settings.direction == DIRECTION_X else DIRECTION_X
+            self.state.traversal_settings = replace(settings, direction=direction)
+            self.state.wd_right['Направление полос'].set(direction)
         self.on_head_change()
 
     def on_save(self):
