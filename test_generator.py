@@ -636,10 +636,10 @@ class TestRowDirection(unittest.TestCase):
         self.home = (self.data["Позиция при ручной укладки слоя"]["X"],
                      self.data["Позиция при ручной укладки слоя"]["Y"])
 
-    def _visited_points(self, data):
-        """Возвращает точки пробивки первого слоя в порядке обхода."""
+    def _visited_points(self, data, layer_idx=0):
+        """Возвращает точки пробивки выбранного слоя в порядке обхода."""
         points = []
-        for cmd in CommandGenerator(data).generate_layers()[0].commands:
+        for cmd in CommandGenerator(data).generate_layers()[layer_idx].commands:
             x, y = getattr(cmd, 'x', None), getattr(cmd, 'y', None)
             if x is not None and y is not None and (x, y) != self.home:
                 points.append((round(x), round(y)))
@@ -682,6 +682,44 @@ class TestRowDirection(unittest.TestCase):
 
         self.assertNotEqual(along_x, along_y)
         self.assertEqual(sorted(along_x), sorted(along_y))
+
+    def test_layer_traversal_starts_forward_and_alternates_when_enabled(self):
+        """Первый слой идёт от нуля; чередование разворачивает только второй."""
+        self.data["Количество слоёв"] = 3
+        traversals = {
+            ROW_DIRECTION_ALONG_X: (
+                [(0, 0), (10, 0), (20, 0), (0, 20), (10, 20), (20, 20)],
+                [(20, 0), (10, 0), (0, 0), (20, 20), (10, 20), (0, 20)],
+            ),
+            ROW_DIRECTION_ALONG_Y: (
+                [(0, 0), (0, 20), (10, 0), (10, 20), (20, 0), (20, 20)],
+                [(0, 20), (0, 0), (10, 20), (10, 0), (20, 20), (20, 0)],
+            ),
+        }
+        for direction, (forward, backward) in traversals.items():
+            self.data["Направление рядов"] = direction
+            for alternating in (False, True):
+                self.data["Чередование направлений прохода слоя"] = alternating
+                expected_layers = (forward, backward if alternating else forward, forward)
+                for layer_idx, expected in enumerate(expected_layers):
+                    with self.subTest(direction=direction, alternating=alternating,
+                                      layer_number=layer_idx + 1):
+                        self.assertEqual(self._visited_points(self.data, layer_idx), expected)
+
+    def test_pattern_offsets_reverse_only_on_second_layer(self):
+        """Внутри сектора порядок ударов тоже меняется со второго слоя."""
+        self.data["Количество слоёв"] = 3
+        self.data["Количество шагов головы"] = {"X": 1, "Y": 1}
+        self.data["Параметры паттерна"].update({"nx": 1, "ny": 2, "Кол-во ударов": 2})
+        self.data["Чередование направлений прохода слоя"] = True
+        expected_layers = (
+            [(0, 0), (0, 10)],
+            [(0, 10), (0, 0)],
+            [(0, 0), (0, 10)],
+        )
+        for layer_idx, expected in enumerate(expected_layers):
+            with self.subTest(layer_number=layer_idx + 1):
+                self.assertEqual(self._visited_points(self.data, layer_idx), expected)
 
     def test_enum_dict_format_supported(self):
         """Параметр принимается и в формате {value, options}, как в data.json."""
@@ -767,6 +805,64 @@ class TestSectorIndices(unittest.TestCase):
             ROW_DIRECTION_ALONG_Y,
         )
         self.assertEqual(generator.get_sector_order(), expected)
+
+
+class TestSectorOrderVisualization(unittest.TestCase):
+    """Тесты размеров и положения каркаса на схеме обхода секторов."""
+
+    def setUp(self):
+        self.fixture = TestRowDirection('test_along_x_sweeps_x_then_changes_row')
+        self.fixture.setUp()
+        self.data = self.fixture.data
+
+    def _figure(self):
+        from unittest.mock import patch
+        from gui.visualization import show_sector_order
+
+        with patch('gui.visualization.save_and_open') as save, \
+                patch('gui.visualization.messagebox') as messages:
+            show_sector_order(self.data)
+        self.assertFalse(messages.mock_calls)
+        save.assert_called_once()
+        return save.call_args.args[0]
+
+    def test_exact_frame_dimensions_are_centered_within_sector_grid(self):
+        """Каркас 25×35 расположен по центру покрывающей его сетки 30×40."""
+        self.data['Задание размеров каркаса'] = 'По габаритам'
+        self.data['Габариты каркаса'] = {'X': 25, 'Y': 35}
+        figure = self._figure()
+
+        sectors, frame = figure.layout.shapes[:-1], figure.layout.shapes[-1]
+        self.assertEqual(len(sectors), 6)
+        self.assertEqual((frame.x0, frame.y0, frame.x1, frame.y1),
+                         (2.5, 2.5, 27.5, 37.5))
+        self.assertEqual(((frame.x0 + frame.x1) / 2, (frame.y0 + frame.y1) / 2),
+                         (max(sector.x1 for sector in sectors) / 2,
+                          max(sector.y1 for sector in sectors) / 2))
+        self.assertEqual(frame.fillcolor, 'rgba(0,0,0,0)')
+        self.assertNotEqual(frame.line.color, sectors[0].line.color)
+        self.assertEqual(frame.line.dash, 'dash')
+        self.assertEqual(frame.layer, 'below')
+        self.assertIn('Размер каркаса: 25.0 × 35.0 мм', figure.layout.title.text)
+
+    def test_step_dimensions_and_sector_order_match_first_generated_layer(self):
+        """Размер берётся из шагов, а первый слой при чередовании начинается у нуля."""
+        self.data['Чередование направлений прохода слоя'] = True
+        for direction in (ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y):
+            self.data['Направление рядов'] = direction
+            with self.subTest(direction=direction):
+                figure = self._figure()
+                sectors, frame = figure.layout.shapes[:-1], figure.layout.shapes[-1]
+                self.assertEqual((frame.x0, frame.y0, frame.x1, frame.y1), (0, 0, 30, 40))
+                self.assertIn('Размер каркаса: 30.0 × 40.0 мм', figure.layout.title.text)
+                self.assertEqual([(sector.x0, sector.y0) for sector in sectors],
+                                 self.fixture._visited_points(self.data))
+                self.assertEqual((sectors[0].x0, sectors[0].y0), (0, 0))
+                self.assertEqual([annotation.text for annotation in figure.layout.annotations],
+                                 [f'<b>{number}</b>' for number in range(1, 7)])
+                self.assertIn('Показан слой 1; чередование направлений включено,'
+                              ' на слое 2 обход внутри ряда идёт в обратную сторону',
+                              figure.layout.title.text)
 
 
 class TestIntegrationWithReference(unittest.TestCase):
@@ -942,6 +1038,9 @@ def run_tests(verbosity=2):
     suite.addTests(loader.loadTestsFromTestCase(TestGCodeComparison))
     suite.addTests(loader.loadTestsFromTestCase(TestGeneratorAlgorithm))
     suite.addTests(loader.loadTestsFromTestCase(TestEdgeCases))
+    suite.addTests(loader.loadTestsFromTestCase(TestRowDirection))
+    suite.addTests(loader.loadTestsFromTestCase(TestSectorIndices))
+    suite.addTests(loader.loadTestsFromTestCase(TestSectorOrderVisualization))
     suite.addTests(loader.loadTestsFromTestCase(TestIntegrationWithReference))
 
     # Запускаем тесты

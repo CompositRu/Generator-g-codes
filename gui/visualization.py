@@ -325,8 +325,8 @@ def show_sector_order(data_dict: dict) -> None:
     Отображает визуализацию порядка обхода секторов.
 
     Каждый сектор - прямоугольник размером с голову (расстояние между иглами
-    умноженное на количество игл). Вместе они образуют весь каркас. Внутри
-    каждого прямоугольника номер, показывающий очередь пробивки.
+    умноженное на количество игл). Сетка покрывает весь каркас, его контур
+    расположен по центру сетки. Внутри прямоугольников — очередь пробивки.
 
     Порядок берётся из того же метода, которым пользуется генератор G-кода,
     поэтому картинка не может разойтись с реальной программой.
@@ -348,6 +348,15 @@ def show_sector_order(data_dict: dict) -> None:
 
     width = generator.head_width_x
     height = generator.head_width_y
+    grid_width = generator.num_step_x * width
+    grid_height = generator.num_row_y * height
+    if generator.selected_type_frame_size == 'По габаритам':
+        frame_width = generator.frame_length_x
+        frame_height = generator.frame_length_y
+    else:
+        frame_width, frame_height = grid_width, grid_height
+    frame_x0 = (grid_width - frame_width) / 2
+    frame_y0 = (grid_height - frame_height) / 2
     is_reversed = generator.is_layer_reversed(0)
     sectors = generator.get_sector_order(is_reversed)
 
@@ -392,6 +401,16 @@ def show_sector_order(data_dict: dict) -> None:
             f"Угол сектора: X={x0:.1f}, Y={y0:.1f} мм"
         )
 
+    # После заливки секторов, чтобы контур был виден поверх неё.
+    fig.add_shape(
+        type="rect",
+        x0=frame_x0, y0=frame_y0,
+        x1=frame_x0 + frame_width, y1=frame_y0 + frame_height,
+        line=dict(color="#dc2626", width=3, dash="dash"),
+        fillcolor="rgba(0,0,0,0)",
+        layer="below",
+    )
+
     # Прозрачные точки в центрах - только ради подсказок при наведении
     fig.add_trace(go.Scatter(
         x=centers_x, y=centers_y,
@@ -408,6 +427,7 @@ def show_sector_order(data_dict: dict) -> None:
     title += f"<br>- Порядок прохождения рядов: {generator.order}"
     title += f"<br>- Размер сектора (голова {generator.needles_x}×{generator.needles_y} игл):"
     title += f" {width:.1f} × {height:.1f} мм"
+    title += f"<br>- Размер каркаса: {frame_width:.1f} × {frame_height:.1f} мм (красный пунктир)"
     if generator.is_rotation_direction:
         title += "<br>- Показан слой 1; чередование направлений включено,"
         title += " на слое 2 обход внутри ряда идёт в обратную сторону"
@@ -418,12 +438,12 @@ def show_sector_order(data_dict: dict) -> None:
         yaxis_title="Y, мм",
         plot_bgcolor="white",
         showlegend=False,
-        # Заголовок из 4-5 строк, иначе наезжает на область графика
-        margin=dict(t=170, b=60, l=70, r=40),
+        # Заголовок из 5-6 строк, иначе наезжает на область графика
+        margin=dict(t=200, b=60, l=70, r=40),
     )
-    fig.update_xaxes(range=[-width * 0.1, generator.num_step_x * width + width * 0.1],
+    fig.update_xaxes(range=[-width * 0.1, grid_width + width * 0.1],
                      showgrid=False, zeroline=False, constrain="domain")
-    fig.update_yaxes(range=[-height * 0.1, generator.num_row_y * height + height * 0.1],
+    fig.update_yaxes(range=[-height * 0.1, grid_height + height * 0.1],
                      showgrid=False, zeroline=False,
                      scaleanchor="x", scaleratio=1, constrain="domain")
 

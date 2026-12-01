@@ -193,8 +193,8 @@ class CommandGenerator:
                                   self.order, self.row_direction, is_reversed)
 
     def is_layer_reversed(self, layer_idx: int) -> bool:
-        """Развёрнут ли обход внутри ряда на данном слое (0-based)."""
-        return bool(self.is_rotation_direction and (layer_idx + 1) % 2)
+        """Развёрнут ли обход внутри ряда (0-based): первый слой идёт прямо."""
+        return bool(self.is_rotation_direction and layer_idx % 2)
 
     def generate_layers(self) -> List[Layer]:
         """
