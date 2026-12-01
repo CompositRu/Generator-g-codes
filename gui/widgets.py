@@ -162,17 +162,19 @@ def create_right_panel_top(frame, heads):
     filename = heads['Игольницы (ИП головы)'][head_name]['path']
     show_image(canvas, filename)
 
-    lab = Label(frame, text='Иглы в игольнице:', font=("Arial Bold", 10, 'bold'))
-    lab.grid(columnspan=2, row=2)
+    needles_frame = Frame(frame)
+    needles_frame.grid(columnspan=2, row=2)
+    lab = Label(needles_frame, text='Иглы в игольнице:', font=("Arial Bold", 10, 'bold'))
+    lab.grid(column=0, row=0)
     add_tooltip_by_name(lab, "Иглы в игольнице")
 
     X_needles = heads['Игольницы (ИП головы)'][head_name]['X']
-    lab_x = Label(frame, text='Х      ' + str(X_needles))
-    lab_x.grid(columnspan=2, row=3)
+    lab_x = Label(needles_frame, text=f'X {X_needles}')
+    lab_x.grid(column=1, row=0, padx=(8, 0))
 
     Y_needles = heads['Игольницы (ИП головы)'][head_name]['Y']
-    lab_y = Label(frame, text='Y      ' + str(Y_needles))
-    lab_y.grid(columnspan=2, row=4)
+    lab_y = Label(needles_frame, text=f'Y {Y_needles}')
+    lab_y.grid(column=2, row=0, padx=(8, 0))
 
     widget_dict = {}
     widget_dict["Полотно"] = canvas

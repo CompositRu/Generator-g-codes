@@ -145,8 +145,8 @@ class EventHandlers:
         self.state.heads['Выбранная игольница (ИП игольница)'] = head_name
         new_x_needle = self.state.heads['Игольницы (ИП головы)'][head_name]['X']
         new_y_needle = self.state.heads['Игольницы (ИП головы)'][head_name]['Y']
-        label_x_needle.config(text='Х      ' + str(new_x_needle))
-        label_y_needle.config(text='Y      ' + str(new_y_needle))
+        label_x_needle.config(text=f'X {new_x_needle}')
+        label_y_needle.config(text=f'Y {new_y_needle}')
         filename = self.state.heads['Игольницы (ИП головы)'][head_name]['path']
         show_image(canvas, filename)
         self.on_traversal_geometry_change()
