@@ -6,6 +6,8 @@
 
 from typing import Dict, Any
 
+from .traversal import NEW_KEYS
+
 
 def check_dict_keys(data_dict: Dict[str, Any]) -> str:
     """
@@ -31,7 +33,6 @@ def check_dict_keys(data_dict: Dict[str, Any]) -> str:
         "Случайный порядок ударов",
         "Случайные смещения",
         "Коэффициент случайных смещений",
-        "Чередование направлений прохода слоя",
         "Автоматическая генерация имени файла"
     ]
     heads_list = ["Игольницы (ИП головы)", "Выбранная игольница (ИП игольница)"]
@@ -42,6 +43,12 @@ def check_dict_keys(data_dict: Dict[str, Any]) -> str:
     head_parameters_list = ['X', 'Y', 'path', 'needle_spacing_x', 'needle_spacing_y']
 
     for item in base_list:
+        if item not in data_dict:
+            return item
+
+    traversal_keys = (NEW_KEYS if any(key in data_dict for key in NEW_KEYS)
+                      else ('Чередование направлений прохода слоя',))
+    for item in traversal_keys:
         if item not in data_dict:
             return item
 

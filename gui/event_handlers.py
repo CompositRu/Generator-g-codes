@@ -5,7 +5,10 @@
 '''
 
 import logging
-from tkinter import BooleanVar, messagebox
+from math import ceil, isfinite
+from tkinter import BooleanVar, TclError, messagebox
+from core.traversal import (DIRECTION_AUTO, DIRECTION_X, ORDER_OPTIONS,
+                            ORDER_SEQUENTIAL, resolve_direction)
 from gui.state import AppState
 from gui.data_manager import recursion_saver, write_to_json_file
 from gui.ui_helpers import show_image, show_error
@@ -39,6 +42,9 @@ class EventHandlers:
             'frame_size_visibility': self.on_frame_size_change,
             'filename_visibility': self.on_filename_change,
             'head_change': self.on_head_change,
+            'traversal_change': self.on_traversal_change,
+            'traversal_geometry_change': self.on_traversal_geometry_change,
+            'rotate_head_and_frame': self.on_rotate_head_and_frame,
             'save': self.on_save,
             'setup': self.on_setup,
             'show_offsets': self.on_show_offsets,
@@ -112,12 +118,13 @@ class EventHandlers:
                 item.grid()
 
         n = self.state.wd_left['Номер радиокнопки типа задания размера каркаса'].get()
-        if n == 1:
+        if self.state.type_frame_size_list[n] == 'По габаритам':
             group_grid_remove(group_1)
             group_grid(group_2)
         else:
             group_grid_remove(group_2)
             group_grid(group_1)
+        self.on_traversal_geometry_change()
 
     def on_filename_change(self):
         """Переключает доступность поля имени файла."""
@@ -125,7 +132,7 @@ class EventHandlers:
         state = 'normal' if n == 0 else 'disabled'
         self.state.wd_left['Имя файла'].config(state=state)
 
-    def on_head_change(self, event):
+    def on_head_change(self, event=None):
         """Обрабатывает изменение выбранной головы."""
         canvas = self.state.wd_right["Полотно"]
         combo = self.state.wd_right["Комбобокс выбор головы"]
@@ -141,20 +148,92 @@ class EventHandlers:
         label_y_needle.config(text='Y      ' + str(new_y_needle))
         filename = self.state.heads['Игольницы (ИП головы)'][head_name]['path']
         show_image(canvas, filename)
+        self.on_traversal_geometry_change()
+
+    def on_traversal_change(self, event=None):
+        """Применяет изменение роли полос, не подменяя её правилом по оси."""
+        settings = self.state.read_traversal_settings()
+        for key, value in (('Обход внутри полосы', settings.within_order),
+                           ('Порядок полос', settings.between_order)):
+            values = list(ORDER_OPTIONS)
+            if value not in values:
+                values.append(value)
+            self.state.wd_right[key].config(values=values)
+        self.on_traversal_geometry_change()
+
+    def on_traversal_geometry_change(self, event=None):
+        """Обновляет сводку без диалогов при временно пустых числовых полях."""
+        summary = self.state.wd_right.get('Сводка обхода')
+        if summary is None:
+            return
+        try:
+            settings = self.state.read_traversal_settings()
+            head_name = self.state.wd_right['Комбобокс выбор головы'].get()
+            head = self.state.heads['Игольницы (ИП головы)'][head_name]
+            width = float(head['X']) * float(head.get('needle_spacing_x', 8.0))
+            height = float(head['Y']) * float(head.get('needle_spacing_y', 8.0))
+            if not all(isfinite(value) and value > 0 for value in (width, height)):
+                raise ValueError('Размер игольницы должен быть положительным')
+            size_index = self.state.wd_left['Номер радиокнопки типа задания размера каркаса'].get()
+            if self.state.type_frame_size_list[size_index] == 'По габаритам':
+                frame = self.state.wd_left['Габариты каркаса']
+                frame_x, frame_y = (float(frame[axis].get()) for axis in ('X', 'Y'))
+                if not all(isfinite(value) and value > 0 for value in (frame_x, frame_y)):
+                    raise ValueError('Габариты должны быть положительными')
+                count_x, count_y = ceil(frame_x / width), ceil(frame_y / height)
+            else:
+                steps = self.state.wd_left['Количество шагов головы']
+                count_x, count_y = (int(steps[axis].get()) for axis in ('X', 'Y'))
+                if count_x <= 0 or count_y <= 0:
+                    raise ValueError('Количество шагов должно быть положительным')
+            direction = resolve_direction(settings, count_x, count_y, width, height)
+            along_x = direction == DIRECTION_X
+            passes = count_y if along_x else count_x
+            sectors = count_x if along_x else count_y
+            within_axis, between_axis = ('X', 'Y') if along_x else ('Y', 'X')
+            self.state.wd_right['Обход внутри полосы'].config(
+                state='disabled' if sectors == 1 else 'readonly')
+            self.state.wd_right['Порядок полос'].config(
+                state='disabled' if passes == 1 else 'readonly')
+            prefix = 'Авто: ' if settings.direction == DIRECTION_AUTO else ''
+            text = (f'{prefix}{direction}. Полос: {passes}; секторов в полосе: {sectors}.\n'
+                    f'Оси каркаса: внутри полосы — {within_axis}, порядок полос — {between_axis}.\n')
+            if settings.legacy:
+                alternation = 'включено' if settings.legacy_alternation else 'выключено'
+                text += f'Прежняя схема. Чередование между слоями {alternation}.'
+            elif settings.within_order == ORDER_SEQUENTIAL:
+                text += 'Направление автоматически чередуется между слоями.'
+            else:
+                text += 'Каждый слой начинается из середины полосы.'
+            swap_axes = self.state.wd_left.get('Смена осей X↔Y')
+            if swap_axes is not None and swap_axes.get():
+                text += '\nВ командах станка оси X и Y переставлены.'
+            summary.config(text=text)
+        except (KeyError, ValueError, TypeError, IndexError, OverflowError, TclError):
+            summary.config(text='Задайте положительные размеры игольницы и каркаса или число шагов.')
+
+    def on_rotate_head_and_frame(self):
+        """Совместно поворачивает геометрию, сохраняя правила ролей и диск."""
+        head_name = self.state.wd_right['Комбобокс выбор головы'].get()
+        head = self.state.heads['Игольницы (ИП головы)'][head_name]
+        head['X'], head['Y'] = head['Y'], head['X']
+        head['needle_spacing_x'], head['needle_spacing_y'] = (
+            head.get('needle_spacing_y', 8.0), head.get('needle_spacing_x', 8.0)
+        )
+        for group in ('Габариты каркаса', 'Количество шагов головы'):
+            entries = self.state.wd_left[group]
+            old_x, old_y = entries['X'].get(), entries['Y'].get()
+            entries['X'].delete(0, 'end')
+            entries['X'].insert(0, old_y)
+            entries['Y'].delete(0, 'end')
+            entries['Y'].insert(0, old_x)
+        self.on_head_change()
 
     def on_save(self):
         """Сохраняет данные в JSON файлы."""
         data_to_json = recursion_saver(self.state.wd_left)
 
-        data_to_json["Порядок прохождения рядов"] = {
-            "value": self.state.wd_right["Комбобокс порядок рядов"].get(),
-            "options": self.state.order_list
-        }
-
-        data_to_json["Направление рядов"] = {
-            "value": self.state.wd_right["Комбобокс направление рядов"].get(),
-            "options": self.state.row_direction_list
-        }
+        data_to_json.update(self.state.traversal_data())
 
         frame_size_index = data_to_json.pop("Номер радиокнопки типа задания размера каркаса")
         data_to_json["Задание размеров каркаса"] = {
@@ -169,6 +248,7 @@ class EventHandlers:
         self.state.heads['Выбранная игольница (ИП игольница)'] = head_name
 
         write_to_json_file(get_resource_path('data/heads.json'), self.state.heads)
+        self.on_traversal_geometry_change()
 
     def on_setup(self):
         """Открывает диалог настройки игольниц."""

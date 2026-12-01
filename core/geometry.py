@@ -11,6 +11,8 @@ import random
 from math import ceil as round_to_greater, sqrt
 from typing import List, Tuple
 
+from .traversal import DIRECTION_Y, ORDER_CENTER, ORDER_SEQUENTIAL
+
 # Направление рядов - вдоль какой оси голова проходит ряд.
 # 'Сектора вдоль X' - старое (и единственное до версии 1.13) поведение:
 #     голова шагает вдоль X, ряды набираются по Y.
@@ -172,18 +174,18 @@ def get_ordered_list_of_rows(num_rows: int, order: str) -> List[int]:
     """
     rows = list(range(num_rows))
 
-    if order == 'По очереди':
+    if order == ORDER_SEQUENTIAL:
         pass
     elif order == 'Сначала чётные':
         rows = rows[1::2] + rows[::2]
     elif order == 'Сначала нечётные':
         rows = rows[::2] + rows[1::2]
-    elif order == 'Из центра':
+    elif order in ('Из центра', ORDER_CENTER):
         center = (len(rows) - 1) // 2
         rows = rows[center::-1] + rows[center + 1:]
     elif order == 'В центр':
         center = (len(rows) - 1) // 2
-        rows = rows[:center] + rows[:center - 1:-1]
+        rows = rows[:center] + list(reversed(rows[center:]))
     else:
         raise KeyError('Для данного порядка не написан алгоритм прохождения рядов')
 
@@ -192,7 +194,8 @@ def get_ordered_list_of_rows(num_rows: int, order: str) -> List[int]:
 
 def get_sector_indices(num_step_x: int, num_row_y: int, order: str,
                        row_direction: str,
-                       reverse_steps: bool = False) -> List[Tuple[int, int]]:
+                       reverse_steps: bool = False,
+                       within_order: str = ORDER_SEQUENTIAL) -> List[Tuple[int, int]]:
     """
     Возвращает индексы секторов в порядке их обхода головой.
 
@@ -206,24 +209,26 @@ def get_sector_indices(num_step_x: int, num_row_y: int, order: str,
         row_direction: ROW_DIRECTION_ALONG_X или ROW_DIRECTION_ALONG_Y
         reverse_steps: Пройти шаги внутри ряда в обратную сторону
             (чередование направлений прохода слоя)
+        within_order: Независимый порядок секторов внутри полосы
 
     Returns:
         Список пар (индекс по X, индекс по Y) в порядке обхода
     """
-    if row_direction == ROW_DIRECTION_ALONG_Y:
+    along_y = row_direction in (ROW_DIRECTION_ALONG_Y, DIRECTION_Y)
+    if along_y:
         # Ряд тянется вдоль Y: рядов столько, сколько позиций по X
         num_rows, num_steps = num_step_x, num_row_y
     else:
         num_rows, num_steps = num_row_y, num_step_x
 
-    steps = list(range(num_steps))
+    steps = get_ordered_list_of_rows(num_steps, within_order)
     if reverse_steps:
         steps = list(reversed(steps))
 
     sectors = []
     for row in get_ordered_list_of_rows(num_rows, order):
         for step in steps:
-            if row_direction == ROW_DIRECTION_ALONG_Y:
+            if along_y:
                 sectors.append((row, step))
             else:
                 sectors.append((step, row))

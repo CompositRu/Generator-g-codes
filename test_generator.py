@@ -858,12 +858,43 @@ class TestSectorOrderVisualization(unittest.TestCase):
                 self.assertEqual([(sector.x0, sector.y0) for sector in sectors],
                                  self.fixture._visited_points(self.data))
                 self.assertEqual((sectors[0].x0, sectors[0].y0), (0, 0))
-                self.assertEqual([annotation.text for annotation in figure.layout.annotations],
+                self.assertEqual([annotation.text for annotation in figure.layout.annotations
+                                  if not annotation.showarrow],
                                  [f'<b>{number}</b>' for number in range(1, 7)])
                 self.assertIn('показан слой 1', figure.layout.title.text.lower())
                 self.assertIn('чередование направлений включено', figure.layout.title.text.lower())
                 self.assertIn('на слое 2 обход внутри ряда идёт в обратную сторону',
                               figure.layout.title.text)
+
+    def test_layer_selector_matches_generated_commands_in_both_modes(self):
+        """Стрелки и переключение слоёв показывают фактический обход генератора."""
+        self.data['Количество слоёв'] = 2
+        self.data['Количество шагов головы'] = {'X': 3, 'Y': 5}
+        self.data['Направление полос'] = 'Вдоль Y'
+        self.data['Порядок полос'] = 'По очереди'
+        for order in ('По очереди', 'Из середины к краям'):
+            self.data['Обход внутри полосы'] = order
+            with self.subTest(order=order):
+                figure = self._figure()
+                buttons = figure.layout.updatemenus[0].buttons
+                self.assertEqual([button.label for button in buttons], ['Слой 1', 'Слой 2'])
+                first_points = None
+                for layer_idx, button in enumerate(buttons):
+                    trace_update, layout_update = button.args
+                    sectors = layout_update['shapes'][:-1]
+                    points = [(sector['x0'], sector['y0']) for sector in sectors]
+                    self.assertEqual(points, self.fixture._visited_points(self.data, layer_idx))
+                    centers = list(zip(trace_update['x'][0], trace_update['y'][0]))
+                    self.assertEqual(centers, [(x + 5, y + 10) for x, y in points])
+                    arrows = [a for a in layout_update['annotations'] if a['showarrow']]
+                    self.assertEqual(len(arrows), len(points) - 1)
+                    self.assertIn(f'Показан слой {layer_idx + 1}', layout_update['title']['text'])
+                    if first_points is None:
+                        first_points = points
+                    elif order == 'Из середины к краям':
+                        self.assertEqual(points, first_points)
+                    else:
+                        self.assertNotEqual(points, first_points)
 
 
 class TestIntegrationWithReference(unittest.TestCase):
@@ -1043,6 +1074,9 @@ def run_tests(verbosity=2):
     suite.addTests(loader.loadTestsFromTestCase(TestSectorIndices))
     suite.addTests(loader.loadTestsFromTestCase(TestSectorOrderVisualization))
     suite.addTests(loader.loadTestsFromTestCase(TestIntegrationWithReference))
+    # Новые правила и их сохранение проверяются и при запуске скрипта в CI.
+    suite.addTests(loader.loadTestsFromName('test_traversal'))
+    suite.addTests(loader.loadTestsFromName('test_traversal_ui'))
 
     # Запускаем тесты
     runner = unittest.TextTestRunner(verbosity=verbosity)

@@ -43,9 +43,7 @@ class GenerationController:
         """
         data = recursion_saver(self.state.wd_left)
 
-        # Получаем текущие значения enum параметров
-        data["Порядок прохождения рядов"] = self.state.wd_right["Комбобокс порядок рядов"].get()
-        data["Направление рядов"] = self.state.wd_right["Комбобокс направление рядов"].get()
+        data.update(self.state.traversal_data())
         frame_size_index = data.pop("Номер радиокнопки типа задания размера каркаса")
         data["Задание размеров каркаса"] = self.state.type_frame_size_list[frame_size_index]
         combo = self.state.wd_right["Комбобокс выбор головы"]

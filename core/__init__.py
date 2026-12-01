@@ -30,6 +30,19 @@ from .time_estimator import (
     ACCEL_LINEAR_DEFAULT,
 )
 
+from .traversal import (
+    TraversalSettings,
+    resolve_direction,
+    DIRECTION_AUTO,
+    DIRECTION_X,
+    DIRECTION_Y,
+    DIRECTION_OPTIONS,
+    ORDER_SEQUENTIAL,
+    ORDER_CENTER,
+    ORDER_OPTIONS,
+    NEW_KEYS,
+)
+
 from .geometry import (
     generate_offset_list,
     get_result_offset_list,
@@ -71,6 +84,17 @@ __all__ = [
     'TimeEstimator',
     'TimeEstimate',
     'ACCEL_LINEAR_DEFAULT',
+    # Traversal
+    'TraversalSettings',
+    'resolve_direction',
+    'DIRECTION_AUTO',
+    'DIRECTION_X',
+    'DIRECTION_Y',
+    'DIRECTION_OPTIONS',
+    'ORDER_SEQUENTIAL',
+    'ORDER_CENTER',
+    'ORDER_OPTIONS',
+    'NEW_KEYS',
     # Geometry
     'generate_offset_list',
     'get_result_offset_list',

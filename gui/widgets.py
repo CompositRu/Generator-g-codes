@@ -8,6 +8,7 @@ import logging
 from tkinter import (Frame, Label, Entry, Checkbutton, Radiobutton, Button,
                       Canvas, IntVar, BooleanVar, N, S, W, E)
 from tkinter.ttk import Combobox
+from core.traversal import DIRECTION_OPTIONS, ORDER_OPTIONS, NEW_KEYS
 from gui.ui_helpers import set_text, show_image, open_log_file
 from gui.tooltips import add_tooltip_by_name
 
@@ -182,60 +183,35 @@ def create_right_panel_top(frame, heads):
     return widget_dict
 
 
-def create_order_combobox(frame, order_list, selected_order):
-    """
-    Создаёт комбобокс для выбора порядка прохождения рядов.
+def create_traversal_controls(frame, settings, on_change, on_rotate):
+    """Создаёт настройки двух ролей обхода, сводку и совместный поворот."""
+    widgets = {}
+    selected = (settings.direction, settings.within_order, settings.between_order)
+    for index, (key, value) in enumerate(zip(NEW_KEYS, selected)):
+        row = 5 + index * 2
+        label = Label(frame, text=f"{key}:", font=("Arial Bold", 10, "bold"))
+        label.grid(columnspan=2, row=row, pady=(8, 0))
+        add_tooltip_by_name(label, key)
+        values = list(DIRECTION_OPTIONS if index == 0 else ORDER_OPTIONS)
+        if value not in values:
+            values.append(value)
+        combo = Combobox(frame, width=28, values=values, state="readonly")
+        combo.set(value)
+        combo.grid(columnspan=2, row=row + 1, padx=10, sticky=E+W)
+        combo.bind('<<ComboboxSelected>>', on_change)
+        add_tooltip_by_name(combo, key)
+        widgets[key] = combo
 
-    Args:
-        frame: Родительский фрейм
-        order_list: Список вариантов порядка
-        selected_order: Выбранный порядок
+    summary = Label(frame, text="", justify="left", anchor=W, wraplength=330)
+    summary.grid(columnspan=2, row=11, padx=10, pady=(8, 4), sticky=W+E)
+    widgets['Сводка обхода'] = summary
 
-    Returns:
-        Combobox виджет
-    """
-    lbl = Label(frame, text="Порядок прохождения рядов:", font=("Arial Bold", 10, "bold"))
-    lbl.grid(columnspan=2, row=5)
-    add_tooltip_by_name(lbl, "Порядок прохождения рядов")
-
-    combo = Combobox(frame, width=18, values=order_list, state="readonly")
-    try:
-        combo.current(order_list.index(selected_order))
-    except Exception as e:
-        logger.warning("Неизвестный порядок рядов %r, берём первый: %s", selected_order, e)
-        combo.current(0)
-    combo.grid(columnspan=2, row=6, padx=50, sticky=E+W)
-    add_tooltip_by_name(combo, "Порядок прохождения рядов")
-
-    return combo
-
-
-def create_row_direction_combobox(frame, direction_list, selected_direction):
-    """
-    Создаёт комбобокс для выбора направления рядов.
-
-    Args:
-        frame: Родительский фрейм
-        direction_list: Список вариантов направления
-        selected_direction: Выбранное направление
-
-    Returns:
-        Combobox виджет
-    """
-    lbl = Label(frame, text="Направление рядов:", font=("Arial Bold", 10, "bold"))
-    lbl.grid(columnspan=2, row=7, pady=(8, 0))
-    add_tooltip_by_name(lbl, "Направление рядов")
-
-    combo = Combobox(frame, width=18, values=direction_list, state="readonly")
-    try:
-        combo.current(direction_list.index(selected_direction))
-    except Exception as e:
-        logger.warning("Неизвестное направление рядов %r, берём первое: %s", selected_direction, e)
-        combo.current(0)
-    combo.grid(columnspan=2, row=8, padx=50, sticky=E+W)
-    add_tooltip_by_name(combo, "Направление рядов")
-
-    return combo
+    rotate_label = 'Повернуть игольницу и каркас на 90°'
+    rotate = Button(frame, text=rotate_label, command=on_rotate)
+    rotate.grid(columnspan=2, row=12, padx=3, pady=(0, 8), sticky=W+E)
+    add_tooltip_by_name(rotate, rotate_label)
+    widgets[rotate_label] = rotate
+    return widgets
 
 
 def create_right_panel_bottom(frame, second_dict, filename,
@@ -271,54 +247,53 @@ def create_right_panel_bottom(frame, second_dict, filename,
         add_tooltip_by_name(checkbox, section)  # Добавляем tooltip к чекбоксу
         return checkbox
 
-    create_check_box("Случайный порядок ударов", 11)
-    create_check_box("Случайные смещения", 12)
+    create_check_box("Случайный порядок ударов", 14)
+    create_check_box("Случайные смещения", 15)
 
     lab = Label(frame, text="Коэффициент")
-    lab.grid(column=0, row=13)
+    lab.grid(column=0, row=16)
     add_tooltip_by_name(lab, "Коэффициент случайных смещений")
 
     text_field1 = Entry(frame, width=8, justify='center')
-    text_field1.grid(column=1, row=13)
+    text_field1.grid(column=1, row=16)
     set_text(text_field1, second_dict["Коэффициент случайных смещений"])
     add_tooltip_by_name(text_field1, "Коэффициент случайных смещений")
     widget_dict["Коэффициент случайных смещений"] = text_field1
 
-    create_check_box("Чередование направлений прохода слоя", 14)
-    create_check_box("Создание файла на рабочем столе", 15)
-    create_check_box("Автоматическая генерация имени файла", 16, on_filename_change_callback)
+    create_check_box("Создание файла на рабочем столе", 17)
+    create_check_box("Автоматическая генерация имени файла", 18, on_filename_change_callback)
 
     bt_save = Button(frame, text='Сохранить', width=15, bg='ivory4', command=on_save_callback)
-    bt_save.grid(column=0, row=17, padx=3, pady=3, sticky=W+E)
+    bt_save.grid(column=0, row=19, padx=3, pady=3, sticky=W+E)
 
     bt_setup = Button(frame, text='Настроить', width=15, bg='ivory4', command=on_setup_callback)
-    bt_setup.grid(column=1, row=17, padx=3, pady=3, sticky=W+E)
+    bt_setup.grid(column=1, row=19, padx=3, pady=3, sticky=W+E)
 
     lab = Label(frame, text="Имя файла")
-    lab.grid(column=0, row=18)
+    lab.grid(column=0, row=20)
     add_tooltip_by_name(lab, "Имя файла")
 
     text_field2 = Entry(frame, width=8, justify='center')
-    text_field2.grid(column=1, row=18, sticky=W+E)
+    text_field2.grid(column=1, row=20, sticky=W+E)
     set_text(text_field2, filename)
     add_tooltip_by_name(text_field2, "Имя файла")
     widget_dict["Имя файла"] = text_field2
 
     bt_show = Button(frame, text="Показать точки", bg="deep sky blue", command=on_show_offsets_callback)
-    bt_show.grid(columnspan=2, row=20, padx=3, pady=3, sticky=W+E)
+    bt_show.grid(columnspan=2, row=21, padx=3, pady=3, sticky=W+E)
 
     if on_show_sector_order_callback is not None:
         bt_sectors = Button(frame, text="Показать порядок секторов", bg="deep sky blue",
                             command=on_show_sector_order_callback)
-        bt_sectors.grid(columnspan=2, row=21, padx=3, pady=3, sticky=W+E)
+        bt_sectors.grid(columnspan=2, row=22, padx=3, pady=3, sticky=W+E)
         add_tooltip_by_name(bt_sectors, "Показать порядок секторов")
 
     bt_generate = Button(frame, text='Генерировать g-code файл', bg='lime green', command=on_generate_callback)
-    bt_generate.grid(columnspan=2, row=22, padx=3, pady=3, sticky=W+E)
+    bt_generate.grid(columnspan=2, row=23, padx=3, pady=3, sticky=W+E)
 
     # Лог нужен для разбора проблем у пользователей скомпилированной версии:
     # консоли у exe нет, и это единственный способ достать подробности ошибки
     bt_log = Button(frame, text='Показать лог', width=15, command=open_log_file)
-    bt_log.grid(column=0, row=23, padx=3, pady=(12, 3), sticky=W)
+    bt_log.grid(column=0, row=24, padx=3, pady=(12, 3), sticky=W)
 
     return widget_dict

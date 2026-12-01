@@ -5,6 +5,7 @@
 '''
 
 from dataclasses import dataclass, field
+from core.traversal import NEW_KEYS, TraversalSettings
 
 
 @dataclass
@@ -18,16 +19,34 @@ class AppState:
 
     # Данные конфигурации
     heads: dict = field(default_factory=dict)
-    order_list: list = field(default_factory=list)
-    row_direction_list: list = field(default_factory=list)
+    traversal_settings: TraversalSettings = field(default_factory=TraversalSettings)
     type_frame_size_list: list = field(default_factory=list)
     second_dict: dict = field(default_factory=dict)
     filename: str = ""
 
     # Выбранные значения
-    selected_order: str = ""
-    selected_row_direction: str = ""
     selected_type_frame_size: str = ""
+
+    def read_traversal_settings(self) -> TraversalSettings:
+        """Читает роли полос, сохраняя прежнюю схему до фактического изменения."""
+        if all(key in self.wd_right for key in NEW_KEYS):
+            direction, within_order, between_order = (
+                self.wd_right[key].get() for key in NEW_KEYS
+            )
+            current = self.traversal_settings
+            if (direction, within_order, between_order) != (
+                current.direction, current.within_order, current.between_order
+            ):
+                self.traversal_settings = TraversalSettings(
+                    direction=direction,
+                    within_order=within_order,
+                    between_order=between_order,
+                )
+        return self.traversal_settings
+
+    def traversal_data(self) -> dict:
+        """Единая сериализация правил для сохранения, генерации и схемы."""
+        return self.read_traversal_settings().to_data()
 
     def __repr__(self):
         """Упрощённое представление для отладки."""

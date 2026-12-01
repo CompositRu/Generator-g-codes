@@ -1,0 +1,182 @@
+"""Проверки сериализации и поворота на настоящих скрытых Tk-виджетах."""
+
+from copy import deepcopy
+import tkinter as tk
+from tkinter.ttk import Combobox
+import unittest
+from unittest.mock import patch
+
+from core.command_generator import CommandGenerator
+from core.traversal import (
+    DIRECTION_OPTIONS,
+    NEW_KEYS,
+    ORDER_CENTER,
+    ORDER_OPTIONS,
+    TraversalSettings,
+)
+from gui.event_handlers import EventHandlers
+from gui.generation import GenerationController
+from gui.state import AppState
+from test_traversal import make_config, punch_points
+
+
+class TestTraversalUI(unittest.TestCase):
+    """Генерация и сохранение читают одни и те же видимые настройки."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            cls.root = tk.Tk()
+            cls.root.withdraw()
+        except tk.TclError as error:
+            raise unittest.SkipTest(f"Для Tk-проверок нужен дисплей: {error}") from error
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.root.destroy()
+
+    def setUp(self):
+        self.container = tk.Frame(self.root)
+        self.addCleanup(self.container.destroy)
+
+    def _entry(self, value):
+        entry = tk.Entry(self.container)
+        entry.insert(0, str(value))
+        return entry
+
+    def _widgets(self, values):
+        """Создаёт обычные типы полей формы, которые читает recursion_saver."""
+        widgets = {}
+        for key, value in values.items():
+            if isinstance(value, dict) and "value" in value:
+                combo = Combobox(self.container, values=value.get("options", [value["value"]]), state="readonly")
+                combo.set(value["value"])
+                widgets[key] = combo
+            elif isinstance(value, dict):
+                widgets[key] = self._widgets(value)
+            elif isinstance(value, bool):
+                widgets[key] = tk.BooleanVar(self.container, value=value)
+            elif isinstance(value, str) and key != "Имя файла":
+                combo = Combobox(self.container, values=[value], state="readonly")
+                combo.set(value)
+                widgets[key] = combo
+            else:
+                widgets[key] = self._entry(value)
+        return widgets
+
+    def _state(self, config):
+        state = AppState()
+        state.traversal_settings = TraversalSettings.from_data(config)
+        state.heads = {key: deepcopy(config[key]) for key in (
+            "Игольницы (ИП головы)", "Выбранная игольница (ИП игольница)",
+        )}
+        state.type_frame_size_list = ["По шагам головы", "По габаритам"]
+        state.selected_type_frame_size = config["Задание размеров каркаса"]
+        excluded = set(NEW_KEYS) | {
+            "Направление рядов", "Порядок прохождения рядов",
+            "Чередование направлений прохода слоя", "Задание размеров каркаса",
+            "Игольницы (ИП головы)", "Выбранная игольница (ИП игольница)",
+        }
+        state.wd_left = self._widgets({key: value for key, value in config.items() if key not in excluded})
+        state.wd_left["Номер радиокнопки типа задания размера каркаса"] = tk.IntVar(
+            self.container, value=state.type_frame_size_list.index(state.selected_type_frame_size)
+        )
+        values = (state.traversal_settings.direction, state.traversal_settings.within_order,
+                  state.traversal_settings.between_order)
+        for key, value in zip(NEW_KEYS, values):
+            options = list(DIRECTION_OPTIONS if key == NEW_KEYS[0] else ORDER_OPTIONS)
+            if value not in options:
+                options.append(value)
+            combo = Combobox(self.container, values=options, state="readonly")
+            combo.set(value)
+            state.wd_right[key] = combo
+        head_combo = Combobox(self.container, values=list(state.heads["Игольницы (ИП головы)"]), state="readonly")
+        head_combo.set(state.heads["Выбранная игольница (ИП игольница)"])
+        state.wd_right["Комбобокс выбор головы"] = head_combo
+        state.wd_right["Сводка обхода"] = tk.Label(self.container)
+        state.wd_right["Полотно"] = tk.Canvas(self.container)
+        state.wd_right["Лейблы с количеством игл"] = [tk.Label(self.container), tk.Label(self.container)]
+        return state
+
+    def _saved_data(self, state):
+        with patch("gui.event_handlers.write_to_json_file") as write:
+            EventHandlers(state).on_save()
+        self.assertEqual(write.call_count, 2)
+        return write.call_args_list[0].args[1]
+
+    def test_modern_generation_and_save_reload_use_the_same_role_settings(self):
+        config = make_config()
+        state = self._state(config)
+        generated = GenerationController(None, state)._get_data_for_generating()
+        saved = self._saved_data(state)
+        expected = TraversalSettings.from_data(config)
+        self.assertEqual(TraversalSettings.from_data(generated), expected)
+        self.assertEqual(TraversalSettings.from_data(saved), expected)
+        self.assertTrue(set(NEW_KEYS).issubset(saved))
+        self.assertNotIn("Чередование направлений прохода слоя", saved)
+        reloaded = self._state({**saved, **state.heads,
+                                "Задание размеров каркаса": saved["Задание размеров каркаса"]["value"]})
+        regenerated = GenerationController(None, reloaded)._get_data_for_generating()
+        self.assertEqual(punch_points(CommandGenerator(regenerated)),
+                         punch_points(CommandGenerator(config)))
+
+    def test_unchanged_legacy_settings_survive_generation_save_and_geometry_refresh(self):
+        for alternate in (False, True):
+            with self.subTest(alternate=alternate):
+                config = make_config()
+                for key in NEW_KEYS:
+                    config.pop(key)
+                config["Порядок прохождения рядов"] = "Сначала нечётные"
+                config["Чередование направлений прохода слоя"] = alternate
+                state = self._state(config)
+                EventHandlers(state).on_traversal_geometry_change()
+                generated = GenerationController(None, state)._get_data_for_generating()
+                saved = self._saved_data(state)
+                self.assertFalse(set(NEW_KEYS) & set(saved))
+                self.assertTrue(TraversalSettings.from_data(saved).legacy)
+                self.assertEqual(saved["Чередование направлений прохода слоя"], alternate)
+                for layer_index in range(3):
+                    self.assertEqual(punch_points(CommandGenerator(generated), layer_index),
+                                     punch_points(CommandGenerator(config), layer_index))
+
+    def test_changing_a_role_explicitly_switches_legacy_to_modern_serialization(self):
+        config = make_config()
+        for key in NEW_KEYS:
+            config.pop(key)
+        state = self._state(config)
+        self.assertTrue(state.read_traversal_settings().legacy)
+        state.wd_right["Обход внутри полосы"].set(ORDER_CENTER)
+        EventHandlers(state).on_traversal_change()
+        saved = self._saved_data(state)
+        settings = TraversalSettings.from_data(saved)
+        self.assertFalse(settings.legacy)
+        self.assertEqual(settings.within_order, ORDER_CENTER)
+        self.assertTrue(set(NEW_KEYS).issubset(saved))
+        self.assertNotIn("Порядок прохождения рядов", saved)
+        self.assertNotIn("Направление рядов", saved)
+
+    def test_joint_rotation_updates_geometry_and_keeps_role_settings_without_saving(self):
+        config = make_config()
+        config["Игольницы (ИП головы)"]["Г1"]["needle_spacing_y"] = 10
+        state = self._state(config)
+        original_settings = state.read_traversal_settings()
+        original_head = deepcopy(state.heads["Игольницы (ИП головы)"]["Г1"])
+        handlers = EventHandlers(state)
+        with patch("gui.event_handlers.show_image"), patch("gui.event_handlers.write_to_json_file") as write:
+            handlers.on_rotate_head_and_frame()
+            rotated = state.heads["Игольницы (ИП головы)"]["Г1"]
+            self.assertEqual((rotated["X"], rotated["Y"]), (4, 33))
+            self.assertEqual((rotated["needle_spacing_x"], rotated["needle_spacing_y"]), (10, 8))
+            self.assertEqual([state.wd_left["Габариты каркаса"][axis].get() for axis in ("X", "Y")],
+                             ["150", "700"])
+            self.assertEqual([state.wd_left["Количество шагов головы"][axis].get() for axis in ("X", "Y")],
+                             ["5", "3"])
+            self.assertEqual(state.read_traversal_settings(), original_settings)
+            handlers.on_rotate_head_and_frame()
+            self.assertEqual(state.heads["Игольницы (ИП головы)"]["Г1"], original_head)
+            self.assertEqual(state.read_traversal_settings(), original_settings)
+            write.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 from .formatter import PreheadParams
 from .geometry import (generate_offset_list, get_nx_ny, get_sector_indices,
                        ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y)
+from .traversal import (TraversalSettings, resolve_direction, DIRECTION_Y,
+                        ORDER_CENTER, ORDER_SEQUENTIAL)
 
 
 def r(x):
@@ -114,7 +116,13 @@ class CommandGenerator:
         # Опции
         self.is_random_order = d['Случайный порядок ударов']
         self.is_random_offsets = d['Случайные смещения']
-        self.is_rotation_direction = d['Чередование направлений прохода слоя']
+        self.traversal_settings = TraversalSettings.from_data(d)
+        self.within_order = self.traversal_settings.within_order
+        self.between_order = self.traversal_settings.between_order
+        self.is_rotation_direction = (
+            self.traversal_settings.legacy_alternation if self.traversal_settings.legacy
+            else self.within_order == ORDER_SEQUENTIAL
+        )
         self.is_swap_xy = d['Смена осей X↔Y']
         self.coefficient_random_offsets = d['Коэффициент случайных смещений']
         self.speed_xy = d['Скорость (мм/мин)']['Движение осей X и Y']
@@ -122,22 +130,6 @@ class CommandGenerator:
         self.speed_z_extract = d['Скорость (мм/мин)']['Извлечение игл по Z']
         self.speed = self.speed_xy  # для совместимости с TimeEstimator
         self.acceleration = d['Ускорение осей станка (мм/с²)']
-
-        # Поддержка старого (str) и нового (dict) форматов для порядка прохождения рядов
-        order_value = d["Порядок прохождения рядов"]
-        if isinstance(order_value, dict):
-            self.order = order_value["value"]
-        else:
-            self.order = order_value
-
-        # Направление рядов. В конфигурациях до версии 1.13 параметра нет -
-        # там подразумевается единственное тогдашнее поведение, ряды вдоль X
-        row_direction_value = d.get("Направление рядов", ROW_DIRECTION_ALONG_X)
-        if isinstance(row_direction_value, dict):
-            self.row_direction = row_direction_value["value"]
-        else:
-            self.row_direction = row_direction_value
-        self.is_rows_along_y = (self.row_direction == ROW_DIRECTION_ALONG_Y)
 
         # Вычисляем параметры паттерна, если необходимо
         if self.generate_nx_ny:
@@ -153,6 +145,16 @@ class CommandGenerator:
             self.num_step_x = round_to_greater(self.frame_length_x / self.head_width_x)
             self.num_row_y = round_to_greater(self.frame_length_y / self.head_width_y)
 
+        self.pass_direction = resolve_direction(
+            self.traversal_settings, self.num_step_x, self.num_row_y,
+            self.head_width_x, self.head_width_y,
+        )
+        # Старые атрибуты остаются доступны существующим интеграциям.
+        self.row_direction = (ROW_DIRECTION_ALONG_Y if self.pass_direction == DIRECTION_Y
+                              else ROW_DIRECTION_ALONG_X)
+        self.order = 'Из центра' if self.between_order == ORDER_CENTER else self.between_order
+        self.is_rows_along_y = self.pass_direction == DIRECTION_Y
+
         # Раскладываем шаги головы на ряды и шаги внутри ряда.
         # Ряд тянется вдоль одной оси, а набираются ряды по другой.
         if self.is_rows_along_y:
@@ -161,6 +163,8 @@ class CommandGenerator:
         else:
             self.num_rows = self.num_row_y    # рядов столько, сколько позиций по Y
             self.num_steps = self.num_step_x  # внутри ряда шагаем по X
+        self.num_passes = self.num_rows
+        self.sectors_per_pass = self.num_steps
 
     def _move_cmd(self, x=None, y=None, z=None, f=None) -> MoveCommand:
         """
@@ -190,11 +194,22 @@ class CommandGenerator:
             Список пар (индекс по X, индекс по Y)
         """
         return get_sector_indices(self.num_step_x, self.num_row_y,
-                                  self.order, self.row_direction, is_reversed)
+                                  self.between_order, self.pass_direction, is_reversed,
+                                  within_order=self.within_order)
+
+    def get_sector_order_for_layer(self, layer_idx: int) -> List[Tuple[int, int]]:
+        """Обход слоя с учётом сохранённой либо автоматической политики."""
+        return self.get_sector_order(self.is_layer_reversed(layer_idx))
 
     def is_layer_reversed(self, layer_idx: int) -> bool:
         """Развёрнут ли обход внутри ряда (0-based): первый слой идёт прямо."""
         return bool(self.is_rotation_direction and layer_idx % 2)
+
+    def are_pattern_offsets_reversed(self, layer_idx: int) -> bool:
+        """Микрошаги разворачиваются только при последовательном проходе слоя."""
+        if self.traversal_settings.legacy:
+            return bool(self.traversal_settings.legacy_alternation and layer_idx % 2)
+        return bool(self.within_order == ORDER_SEQUENTIAL and layer_idx % 2)
 
     def generate_layers(self) -> List[Layer]:
         """
@@ -275,17 +290,16 @@ class CommandGenerator:
                                        y=r(self.layer_laying_position_y),
                                        f=self.speed_xy))
 
-        # Чередование направлений прохода слоя разворачивает обход внутри ряда
-        is_reversed = self.is_layer_reversed(layer_idx)
+        reverse_offsets = self.are_pattern_offsets_reversed(layer_idx)
 
         # Цикл секторов в порядке обхода
-        for index_x, index_y in self.get_sector_order(is_reversed):
+        for index_x, index_y in self.get_sector_order_for_layer(layer_idx):
             x = self.head_width_x * index_x
             y = self.head_width_y * index_y
 
             # Цикл микрошагов внутри ячейки между иглами
             offset_range = offset_list[start_hit:finish_hit]
-            if is_reversed:
+            if reverse_offsets:
                 offset_range = list(reversed(offset_range))
 
             for offs_x, offs_y in offset_range:
@@ -414,5 +428,13 @@ class CommandGenerator:
             work_time=work_time,
             layer_time=layer_time,
             row_direction=self.row_direction,
-            order=self.order
+            order=self.order,
+            pass_direction=(self.pass_direction if not self.traversal_settings.legacy else ''),
+            within_order=(self.within_order if not self.traversal_settings.legacy else ''),
+            between_order=(self.between_order if not self.traversal_settings.legacy else ''),
+            num_passes=self.num_passes,
+            sectors_per_pass=self.sectors_per_pass,
+            layer_policy=('Обратный проход на каждом втором слое'
+                          if self.within_order == ORDER_SEQUENTIAL
+                          else 'С середины на каждом слое, без реверса'),
         )

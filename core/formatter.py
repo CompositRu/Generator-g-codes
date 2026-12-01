@@ -40,6 +40,12 @@ class PreheadParams:
     layer_time: str = ""  # Время работы над одним слоем
     row_direction: str = ""  # Вдоль какой оси голова проходит ряд
     order: str = ""  # Порядок прохождения рядов
+    pass_direction: str = ""
+    within_order: str = ""
+    between_order: str = ""
+    num_passes: int = 0
+    sectors_per_pass: int = 0
+    layer_policy: str = ""
 
 
 class GCodeFormatter:
@@ -97,12 +103,21 @@ class GCodeFormatter:
         self._write_empty_line()
 
         # Как станок обходит каркас - оператору важно видеть это в файле
-        if params.row_direction:
-            self._write_info('Направление рядов', params.row_direction, w)
-        if params.order:
-            self._write_info('Порядок рядов', params.order, w)
-        if params.row_direction or params.order:
+        if params.pass_direction:
+            self._write_info('Направление полос', params.pass_direction, w)
+            self._write_info('Обход внутри полосы', params.within_order, w)
+            self._write_info('Порядок полос', params.between_order, w)
+            self._write_info('Количество полос', params.num_passes, w)
+            self._write_info('Секторов в полосе', params.sectors_per_pass, w)
+            self._write_info('Смена обхода слоя', params.layer_policy, w)
             self._write_empty_line()
+        else:
+            if params.row_direction:
+                self._write_info('Направление рядов', params.row_direction, w)
+            if params.order:
+                self._write_info('Порядок рядов', params.order, w)
+            if params.row_direction or params.order:
+                self._write_empty_line()
         self._write_info('Слои', params.amount_layers, w)
         self._write_info('Добивочные слои', params.amount_virtual_layers, w)
         self._write_empty_line()

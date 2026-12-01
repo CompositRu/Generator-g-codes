@@ -122,23 +122,39 @@ def create_scrollable_frame(parent, width=300, height=600):
     )
 
     # Создаём окно внутри canvas
-    canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+    content_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+    canvas.bind('<Configure>', lambda event: canvas.itemconfigure(content_window, width=event.width))
     canvas.configure(yscrollcommand=scrollbar.set)
 
     # Привязываем прокрутку колесиком мыши
+    def _over_this_panel(event):
+        widget = canvas.winfo_containing(event.x_root, event.y_root)
+        while widget is not None:
+            if widget == container:
+                return True
+            widget = widget.master
+        return False
+
     def _on_mousewheel(event):
-        canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        if not _over_this_panel(event) or not event.delta:
+            return
+        units = int(-event.delta / 120) or (-1 if event.delta > 0 else 1)
+        canvas.yview_scroll(units, "units")
+        return "break"
 
     def _on_mousewheel_linux(event):
+        if not _over_this_panel(event):
+            return
         if event.num == 4:
             canvas.yview_scroll(-1, "units")
         elif event.num == 5:
             canvas.yview_scroll(1, "units")
+        return "break"
 
     # Кроссплатформенная поддержка колесика мыши
-    canvas.bind_all("<MouseWheel>", _on_mousewheel)  # Windows/MacOS
-    canvas.bind_all("<Button-4>", _on_mousewheel_linux)  # Linux scroll up
-    canvas.bind_all("<Button-5>", _on_mousewheel_linux)  # Linux scroll down
+    canvas.bind_all("<MouseWheel>", _on_mousewheel, add='+')  # Windows/MacOS
+    canvas.bind_all("<Button-4>", _on_mousewheel_linux, add='+')  # Linux scroll up
+    canvas.bind_all("<Button-5>", _on_mousewheel_linux, add='+')  # Linux scroll down
 
     # Размещаем canvas и scrollbar
     canvas.pack(side=LEFT, fill=BOTH, expand=True)
@@ -146,4 +162,5 @@ def create_scrollable_frame(parent, width=300, height=600):
 
     # Возвращаем контейнер и внутренний фрейм
     container.scrollable_frame = scrollable_frame
+    container.canvas = canvas
     return container

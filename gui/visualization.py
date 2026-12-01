@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import webbrowser
+from math import hypot
 from pathlib import Path
 from tkinter import messagebox
 from core import get_nx_ny, get_result_offset_list
@@ -324,12 +325,9 @@ def show_sector_order(data_dict: dict) -> None:
     """
     Отображает визуализацию порядка обхода секторов.
 
-    Каждый сектор - прямоугольник размером с голову (расстояние между иглами
-    умноженное на количество игл). Сетка покрывает весь каркас, его контур
-    расположен по центру сетки. Внутри прямоугольников — очередь пробивки.
-
-    Порядок берётся из того же метода, которым пользуется генератор G-кода,
-    поэтому картинка не может разойтись с реальной программой.
+    Номера и стрелки показывают порядок секторов, общий с генератором G-кода.
+    Контур каркаса расположен по центру сетки. Можно сравнить первые два
+    слоя, если программа содержит несколько слоёв.
 
     Args:
         data_dict: Полный словарь параметров генерации
@@ -343,6 +341,7 @@ def show_sector_order(data_dict: dict) -> None:
 
     import plotly.graph_objects as go
     from core.command_generator import CommandGenerator
+    from core.traversal import DIRECTION_AUTO, DIRECTION_X, ORDER_CENTER
 
     generator = CommandGenerator(data_dict)
 
@@ -357,98 +356,125 @@ def show_sector_order(data_dict: dict) -> None:
         frame_width, frame_height = grid_width, grid_height
     frame_x0 = (grid_width - frame_width) / 2
     frame_y0 = (grid_height - frame_height) / 2
-    is_reversed = generator.is_layer_reversed(0)
-    sectors = generator.get_sector_order(is_reversed)
+    settings = generator.traversal_settings
+    direction = generator.pass_direction
+    if settings.direction == DIRECTION_AUTO:
+        direction = f"Авто → {direction}"
+    inside_axis = "X" if generator.pass_direction == DIRECTION_X else "Y"
+    between_axis = "Y" if inside_axis == "X" else "X"
+    layer_figures = []
+    layer_count = min(2, generator.amount_layers + generator.amount_virtual_layers)
 
-    logger.info("Визуализация порядка секторов: сетка %dx%d (%d секторов), %s, %s",
-                generator.num_step_x, generator.num_row_y, len(sectors),
-                generator.row_direction, generator.order)
+    for layer_idx in range(layer_count):
+        sectors = generator.get_sector_order_for_layer(layer_idx)
+        if not sectors:
+            messagebox.showerror("Пусто", "Нет ни одного сектора для отображения.")
+            return
+        logger.info("Визуализация слоя %d: сетка %dx%d, %s, внутри %s, полосы %s",
+                    layer_idx + 1, generator.num_step_x, generator.num_row_y,
+                    direction, settings.within_order, settings.between_order)
+        layer_figure = go.Figure()
+        centers_x, centers_y, hover_texts = [], [], []
+        numbers = [[""] * generator.num_step_x for _ in range(generator.num_row_y)]
+        labels, arrows = [], []
+        distance = 0.0
+        for position, (index_x, index_y) in enumerate(sectors):
+            numbers[index_y][index_x] = str(position + 1)
+            x0, y0 = index_x * width, index_y * height
+            center_x, center_y = x0 + width / 2, y0 + height / 2
+            layer_figure.add_shape(
+                type="rect", x0=x0, y0=y0, x1=x0 + width, y1=y0 + height,
+                line=dict(color="#1e293b", width=1.5),
+                fillcolor=_sector_fill_color(position / max(len(sectors) - 1, 1)),
+                layer="below",
+            )
+            labels.append(dict(
+                x=center_x, y=center_y, text=f"<b>{position + 1}</b>",
+                showarrow=False, font=dict(size=14, color="#111827"),
+                bgcolor="rgba(255,255,255,0.8)",
+            ))
+            if centers_x:
+                previous_x, previous_y = centers_x[-1], centers_y[-1]
+                dx, dy = center_x - previous_x, center_y - previous_y
+                distance += hypot(dx, dy)
+                arrows.append(dict(
+                    x=previous_x + dx * 0.65, y=previous_y + dy * 0.65,
+                    ax=previous_x + dx * 0.35, ay=previous_y + dy * 0.35,
+                    xref="x", yref="y", axref="x", ayref="y", text="",
+                    showarrow=True, arrowhead=3, arrowsize=1,
+                    arrowwidth=1.5, arrowcolor="#2563eb",
+                ))
+            centers_x.append(center_x)
+            centers_y.append(center_y)
+            hover_texts.append(
+                f"Очередь: {position + 1} из {len(sectors)}<br>"
+                f"Сектор по X: {index_x + 1} из {generator.num_step_x}<br>"
+                f"Сектор по Y: {index_y + 1} из {generator.num_row_y}<br>"
+                f"Угол сектора: X={x0:.1f}, Y={y0:.1f} мм"
+            )
 
-    if not sectors:
-        messagebox.showerror("Пусто", "Нет ни одного сектора для отображения.")
+        # На графике Y растёт вверх: печатаем ту же сетку сверху вниз.
+        print(f"Порядок секторов в HTML (сверху вниз), слой {layer_idx + 1}:")
+        number_width = len(str(len(sectors)))
+        for row in reversed(numbers):
+            print(" ".join(number.rjust(number_width) for number in row))
+
+        layer_figure.add_shape(
+            type="rect", x0=frame_x0, y0=frame_y0,
+            x1=frame_x0 + frame_width, y1=frame_y0 + frame_height,
+            line=dict(color="#dc2626", width=3, dash="dash"),
+            fillcolor="rgba(0,0,0,0)", layer="below",
+        )
+        layer_figure.add_trace(go.Scatter(
+            x=centers_x, y=centers_y, mode="lines+markers",
+            line=dict(color="#2563eb", width=1.5),
+            marker=dict(size=12, opacity=0), hoverinfo="text",
+            hovertext=hover_texts, showlegend=False,
+        ))
+        title = f"<b>Порядок обхода: полос — {generator.num_passes}; секторов в полосе — {generator.sectors_per_pass}</b>"
+        title += f"<br>- Направление полос: {direction}; внутри — {inside_axis}, между — {between_axis}"
+        title += f"<br>- Обход внутри полосы: {settings.within_order}; порядок полос: {settings.between_order}"
+        title += f"<br>- Размер сектора (голова {generator.needles_x}×{generator.needles_y} игл): {width:.1f} × {height:.1f} мм"
+        title += f"<br>- Размер каркаса: {frame_width:.1f} × {frame_height:.1f} мм (красный пунктир)"
+        title += f"<br>- Путь между секторами: {distance:.1f} мм (без микрошагов и выезда на укладку)"
+        if settings.legacy:
+            if settings.legacy_alternation:
+                title += f"<br>- Чередование направлений включено: показан слой {layer_idx + 1},"
+                title += f" на слое {layer_idx + 2} обход внутри ряда идёт в обратную сторону"
+            else:
+                title += f"<br>- Показан слой {layer_idx + 1}; прежний режим без чередования"
+        elif settings.within_order == ORDER_CENTER:
+            title += f"<br>- Показан слой {layer_idx + 1}; все слои начинаются из середины полосы"
+        else:
+            sense = "обратное" if generator.is_layer_reversed(layer_idx) else "прямое"
+            title += f"<br>- Показан слой {layer_idx + 1}; направление {sense}, автоматическое чередование между слоями"
+        if generator.is_swap_xy:
+            title += "<br>- Показаны оси каркаса; в G-коде оси X и Y меняются местами"
+        layer_figure.update_layout(
+            title=dict(text=title, y=0.98, yanchor="top"),
+            annotations=arrows + labels,
+            xaxis_title="X каркаса, мм", yaxis_title="Y каркаса, мм",
+            plot_bgcolor="white", showlegend=False,
+            margin=dict(t=245 if generator.is_swap_xy else 225, b=60, l=70, r=40),
+        )
+        layer_figures.append(layer_figure)
+
+    if not layer_figures:
+        messagebox.showerror("Пусто", "Нет ни одного слоя для отображения.")
         return
-
-    last = max(len(sectors) - 1, 1)
-    fig = go.Figure()
-
-    # Прямоугольники секторов и номера в их центрах
-    centers_x, centers_y, hover_texts = [], [], []
-    sector_numbers = [[""] * generator.num_step_x for _ in range(generator.num_row_y)]
-    for position, (index_x, index_y) in enumerate(sectors):
-        sector_numbers[index_y][index_x] = str(position + 1)
-        fraction = position / last
-        x0, y0 = index_x * width, index_y * height
-        center_x, center_y = x0 + width / 2, y0 + height / 2
-
-        fig.add_shape(
-            type="rect",
-            x0=x0, y0=y0, x1=x0 + width, y1=y0 + height,
-            line=dict(color="#1e293b", width=1.5),
-            fillcolor=_sector_fill_color(fraction),
-            layer="below",
-        )
-        fig.add_annotation(
-            x=center_x, y=center_y,
-            text=f"<b>{position + 1}</b>",
-            showarrow=False,
-            font=dict(size=14, color="#111827"),
-        )
-
-        centers_x.append(center_x)
-        centers_y.append(center_y)
-        hover_texts.append(
-            f"Очередь: {position + 1} из {len(sectors)}<br>"
-            f"Сектор по X: {index_x + 1} из {generator.num_step_x}<br>"
-            f"Сектор по Y: {index_y + 1} из {generator.num_row_y}<br>"
-            f"Угол сектора: X={x0:.1f}, Y={y0:.1f} мм"
-        )
-
-    # На графике Y растёт вверх, поэтому выводим ряды от большего Y к меньшему.
-    number_width = len(str(len(sectors)))
-    print("Порядок секторов в HTML (сверху вниз):")
-    for row in reversed(sector_numbers):
-        print(" ".join(number.rjust(number_width) for number in row))
-
-    # После заливки секторов, чтобы контур был виден поверх неё.
-    fig.add_shape(
-        type="rect",
-        x0=frame_x0, y0=frame_y0,
-        x1=frame_x0 + frame_width, y1=frame_y0 + frame_height,
-        line=dict(color="#dc2626", width=3, dash="dash"),
-        fillcolor="rgba(0,0,0,0)",
-        layer="below",
-    )
-
-    # Прозрачные точки в центрах - только ради подсказок при наведении
-    fig.add_trace(go.Scatter(
-        x=centers_x, y=centers_y,
-        mode="markers",
-        marker=dict(size=max(width, height) / 4 or 10, opacity=0),
-        hoverinfo="text",
-        hovertext=hover_texts,
-        showlegend=False,
-    ))
-
-    title = f"<b>Порядок обхода секторов: {generator.num_step_x}×{generator.num_row_y}"
-    title += f" = {len(sectors)} секторов</b>"
-    title += f"<br>- Направление рядов: {generator.row_direction}"
-    title += f"<br>- Порядок прохождения рядов: {generator.order}"
-    title += f"<br>- Размер сектора (голова {generator.needles_x}×{generator.needles_y} игл):"
-    title += f" {width:.1f} × {height:.1f} мм"
-    title += f"<br>- Размер каркаса: {frame_width:.1f} × {frame_height:.1f} мм (красный пунктир)"
-    if generator.is_rotation_direction:
-        title += "<br>- Показан слой 1; чередование направлений включено,"
-        title += " на слое 2 обход внутри ряда идёт в обратную сторону"
-
-    fig.update_layout(
-        title=dict(text=title, y=0.97, yanchor="top"),
-        xaxis_title="X, мм",
-        yaxis_title="Y, мм",
-        plot_bgcolor="white",
-        showlegend=False,
-        # Заголовок из 5-6 строк, иначе наезжает на область графика
-        margin=dict(t=200, b=60, l=70, r=40),
-    )
+    fig = layer_figures[0]
+    if len(layer_figures) > 1:
+        buttons = []
+        for layer_idx, layer_figure in enumerate(layer_figures):
+            trace = layer_figure.data[0]
+            buttons.append(dict(label=f"Слой {layer_idx + 1}", method="update", args=[
+                dict(x=[list(trace.x)], y=[list(trace.y)], hovertext=[list(trace.hovertext)]),
+                dict(shapes=[shape.to_plotly_json() for shape in layer_figure.layout.shapes],
+                     annotations=[annotation.to_plotly_json() for annotation in layer_figure.layout.annotations],
+                     title=layer_figure.layout.title.to_plotly_json()),
+            ]))
+        fig.update_layout(updatemenus=[dict(buttons=buttons, x=1, y=1.02,
+                                           xanchor="right", yanchor="bottom")])
     fig.update_xaxes(range=[-width * 0.1, grid_width + width * 0.1],
                      showgrid=False, zeroline=False, constrain="domain")
     fig.update_yaxes(range=[-height * 0.1, grid_height + height * 0.1],

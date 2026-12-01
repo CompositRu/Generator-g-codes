@@ -5,14 +5,13 @@
 '''
 
 import logging
-from tkinter import Tk, Frame, BooleanVar, messagebox, N, S
+from tkinter import Tk, BooleanVar, N, S, W, E
 
-from core import ROW_DIRECTION_ALONG_X, ROW_DIRECTIONS
+from core.traversal import NEW_KEYS, TraversalSettings
 from gui.state import AppState
 from gui.data_manager import load_data_json, load_heads_json, migrate_heads_data
 from gui.widgets import (create_left_panel, create_right_panel_top,
-                         create_right_panel_bottom, create_order_combobox,
-                         create_row_direction_combobox)
+                         create_right_panel_bottom, create_traversal_controls)
 from gui.event_handlers import EventHandlers
 from gui.ui_helpers import centered_win, create_scrollable_frame, show_error
 
@@ -59,24 +58,13 @@ class GeneratorApp:
             self.state.second_dict["Случайный порядок ударов"] = data.pop("Случайный порядок ударов")
             self.state.second_dict["Случайные смещения"] = data.pop("Случайные смещения")
             self.state.second_dict["Коэффициент случайных смещений"] = data.pop("Коэффициент случайных смещений")
-            self.state.second_dict["Чередование направлений прохода слоя"] = data.pop("Чередование направлений прохода слоя")
             self.state.second_dict["Автоматическая генерация имени файла"] = data.pop("Автоматическая генерация имени файла")
             self.state.second_dict["Создание файла на рабочем столе"] = data.pop("Создание файла на рабочем столе")
 
-            order_param = data.pop("Порядок прохождения рядов")
-            self.state.order_list = order_param["options"]
-            self.state.selected_order = order_param["value"]
-
-            # Направление рядов - параметра нет в конфигурациях до 1.13,
-            # тогда подставляем прежнее поведение
-            direction_param = data.pop("Направление рядов", None)
-            if direction_param is None:
-                logger.info("В data.json нет параметра 'Направление рядов', "
-                            "используем прежнее поведение: %s", ROW_DIRECTION_ALONG_X)
-                direction_param = {"value": ROW_DIRECTION_ALONG_X,
-                                   "options": list(ROW_DIRECTIONS)}
-            self.state.row_direction_list = direction_param["options"]
-            self.state.selected_row_direction = direction_param["value"]
+            self.state.traversal_settings = TraversalSettings.from_data(data)
+            for key in (*NEW_KEYS, 'Порядок прохождения рядов', 'Направление рядов',
+                        'Чередование направлений прохода слоя'):
+                data.pop(key, None)
 
             frame_size_param = data.pop("Задание размеров каркаса")
             self.state.type_frame_size_list = frame_size_param["options"]
@@ -98,12 +86,14 @@ class GeneratorApp:
 
         # Создаём левую панель с прокруткой
         left_container = create_scrollable_frame(self.window, width=530, height=600)
-        left_container.grid(column=0, row=0, sticky=N+S, padx=5, pady=5)
+        left_container.grid(column=0, row=0, sticky=N+S+W+E, padx=5, pady=5)
         left_desk = left_container.scrollable_frame
 
-        # Создаём правую панель (обычный фрейм)
-        right_desk = Frame(self.window, padx=5, pady=5)
-        right_desk.grid(column=1, row=0, sticky=N+S)
+        # Обе панели прокручиваются независимо на небольшом экране.
+        right_container = create_scrollable_frame(self.window, width=370, height=600)
+        right_container.grid(column=1, row=0, sticky=N+S+W+E, padx=5, pady=5)
+        right_desk = right_container.scrollable_frame
+        right_desk.configure(padx=5, pady=5)
 
         # Создаём обработчики событий
         self.handlers = EventHandlers(self.state)
@@ -128,15 +118,10 @@ class GeneratorApp:
         combo = self.state.wd_right["Комбобокс выбор головы"]
         combo.bind('<<ComboboxSelected>>', callbacks['head_change'])
 
-        # Создаём комбобокс порядка рядов
-        self.state.wd_right["Комбобокс порядок рядов"] = create_order_combobox(
-            right_desk, self.state.order_list, self.state.selected_order
-        )
-
-        # Создаём комбобокс направления рядов
-        self.state.wd_right["Комбобокс направление рядов"] = create_row_direction_combobox(
-            right_desk, self.state.row_direction_list, self.state.selected_row_direction
-        )
+        self.state.wd_right.update(create_traversal_controls(
+            right_desk, self.state.traversal_settings,
+            callbacks['traversal_change'], callbacks['rotate_head_and_frame'],
+        ))
 
         # Создаём правую панель (низ)
         # Обновляем parent для компонентов, которым нужен доступ к window
@@ -155,6 +140,15 @@ class GeneratorApp:
 
         self.state.wd_left = {**self.state.wd_left, **wd_right_bottom}
         callbacks['filename_visibility']()
+
+        for group in ('Габариты каркаса', 'Количество шагов головы'):
+            for entry in self.state.wd_left[group].values():
+                entry.bind('<KeyRelease>', callbacks['traversal_geometry_change'], add='+')
+                entry.bind('<FocusOut>', callbacks['traversal_geometry_change'], add='+')
+        swap_axes = self.state.wd_left.get('Смена осей X↔Y')
+        if isinstance(swap_axes, BooleanVar):
+            swap_axes.trace_add('write', lambda *args: callbacks['traversal_geometry_change']())
+        callbacks['traversal_geometry_change']()
 
         # Настраиваем trace callbacks для автоматической смены видимости
         try:
