@@ -206,8 +206,8 @@ def create_traversal_controls(frame, settings, on_change, on_rotate):
         widgets[key] = combo
 
     rotate_label = 'Повернуть игольницу, каркас и направление полос'
-    rotate = Button(frame, text=rotate_label, command=on_rotate, wraplength=310)
-    rotate.grid(columnspan=2, row=11, padx=3, pady=(8, 8), sticky=W+E)
+    rotate = Button(frame, text='Повернуть', width=15, command=on_rotate)
+    rotate.grid(column=1, row=24, padx=3, pady=(12, 3), sticky=E)
     add_tooltip_by_name(rotate, rotate_label)
     widgets[rotate_label] = rotate
     return widgets

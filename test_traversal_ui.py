@@ -228,9 +228,15 @@ class TestTraversalUI(unittest.TestCase):
         self.assertEqual(tuple(direction["values"]), (DIRECTION_AUTO, DIRECTION_X, DIRECTION_Y))
         self.assertEqual(direction.get(), DIRECTION_AUTO)
         self.assertNotIn("Сводка обхода", app.state.wd_right)
-        buttons = [widget for widget in app.state.wd_right.values() if isinstance(widget, tk.Button)]
-        texts = [" ".join(widget.cget("text").split()) for widget in buttons]
-        self.assertIn("Повернуть игольницу, каркас и направление полос", texts)
+        rotate = app.state.wd_right["Повернуть игольницу, каркас и направление полос"]
+        self.assertEqual(rotate.cget("text"), "Повернуть")
+        log = next(widget for widget in rotate.master.winfo_children()
+                   if isinstance(widget, tk.Button) and widget.cget("text") == "Показать лог")
+        self.assertIs(rotate.master, log.master)
+        rotation_grid, log_grid = rotate.grid_info(), log.grid_info()
+        self.assertEqual(rotation_grid["row"], log_grid["row"])
+        self.assertGreater(rotation_grid["column"], log_grid["column"])
+        self.assertEqual(rotation_grid["columnspan"], 1)
 
     def test_auto_rotation_recalculates_axis_without_replacing_auto_setting(self):
         config = make_config()
@@ -238,9 +244,7 @@ class TestTraversalUI(unittest.TestCase):
         state = app.state
         initial = CommandGenerator(GenerationController(None, state)._get_data_for_generating())
         self.assertEqual(initial.pass_direction, DIRECTION_Y)
-        buttons = [widget for widget in state.wd_right.values() if isinstance(widget, tk.Button)]
-        rotate = next(widget for widget in buttons
-                      if "направление полос" in " ".join(widget.cget("text").split()))
+        rotate = state.wd_right["Повернуть игольницу, каркас и направление полос"]
         with patch("gui.event_handlers.show_image"):
             rotate.invoke()
             rotated = CommandGenerator(GenerationController(None, state)._get_data_for_generating())
