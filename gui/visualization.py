@@ -373,7 +373,9 @@ def show_sector_order(data_dict: dict) -> None:
 
     # Прямоугольники секторов и номера в их центрах
     centers_x, centers_y, hover_texts = [], [], []
+    sector_numbers = [[""] * generator.num_step_x for _ in range(generator.num_row_y)]
     for position, (index_x, index_y) in enumerate(sectors):
+        sector_numbers[index_y][index_x] = str(position + 1)
         fraction = position / last
         x0, y0 = index_x * width, index_y * height
         center_x, center_y = x0 + width / 2, y0 + height / 2
@@ -400,6 +402,12 @@ def show_sector_order(data_dict: dict) -> None:
             f"Сектор по Y: {index_y + 1} из {generator.num_row_y}<br>"
             f"Угол сектора: X={x0:.1f}, Y={y0:.1f} мм"
         )
+
+    # На графике Y растёт вверх, поэтому выводим ряды от большего Y к меньшему.
+    number_width = len(str(len(sectors)))
+    print("Порядок секторов в HTML (сверху вниз):")
+    for row in reversed(sector_numbers):
+        print(" ".join(number.rjust(number_width) for number in row))
 
     # После заливки секторов, чтобы контур был виден поверх неё.
     fig.add_shape(

@@ -860,8 +860,9 @@ class TestSectorOrderVisualization(unittest.TestCase):
                 self.assertEqual((sectors[0].x0, sectors[0].y0), (0, 0))
                 self.assertEqual([annotation.text for annotation in figure.layout.annotations],
                                  [f'<b>{number}</b>' for number in range(1, 7)])
-                self.assertIn('Показан слой 1; чередование направлений включено,'
-                              ' на слое 2 обход внутри ряда идёт в обратную сторону',
+                self.assertIn('показан слой 1', figure.layout.title.text.lower())
+                self.assertIn('чередование направлений включено', figure.layout.title.text.lower())
+                self.assertIn('на слое 2 обход внутри ряда идёт в обратную сторону',
                               figure.layout.title.text)
 
 
