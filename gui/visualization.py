@@ -431,12 +431,14 @@ def show_sector_order(data_dict: dict) -> None:
             marker=dict(size=12, opacity=0), hoverinfo="text",
             hovertext=hover_texts, showlegend=False,
         ))
-        title = f"<b>Порядок обхода: полос — {generator.num_passes}; секторов в полосе — {generator.sectors_per_pass}</b>"
-        title += f"<br>- Направление полос: {direction}; внутри — {inside_axis}, между — {between_axis}"
-        title += f"<br>- Обход внутри полосы: {settings.within_order}; порядок полос: {settings.between_order}"
+        title = f"<b>Траектория движения</b>"
+        # title = f"<b>Порядок обхода: полос — {generator.num_passes}; секторов в полосе — {generator.sectors_per_pass}</b>"
+        # title += f"<br>- Направление полос: {direction}; внутри — {inside_axis}, между — {between_axis}"
+        # title += f"<br>- Обход внутри полосы: {settings.within_order}; порядок полос: {settings.between_order}"
+        title += f"<br>- Секторов: {generator.num_passes} × {generator.sectors_per_pass}"
         title += f"<br>- Размер сектора (голова {generator.needles_x}×{generator.needles_y} игл): {width:.1f} × {height:.1f} мм"
         title += f"<br>- Размер каркаса: {frame_width:.1f} × {frame_height:.1f} мм (красный пунктир)"
-        title += f"<br>- Путь между секторами: {distance:.1f} мм (без микрошагов и выезда на укладку)"
+        # title += f"<br>- Путь между секторами: {distance:.1f} мм (без микрошагов и выезда на укладку)"
         if settings.legacy:
             if settings.legacy_alternation:
                 title += f"<br>- Чередование направлений включено: показан слой {layer_idx + 1},"
