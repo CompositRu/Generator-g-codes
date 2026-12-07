@@ -26,9 +26,6 @@ except Exception as e:
 
 class VisualizationConfig:
     """Конфигурация для визуализации паттерна пробивки"""
-    INCLUDE_PLOTLYJS = True  # True - полный Plotly.js внутри файла (~4.7 МБ), работает без интернета
-                             # 'cdn' - файл меньше (~40 КБ), но БЕЗ интернета страница будет пустой,
-                             #         а корпоративный прокси ломает проверку integrity у <script>
     OUTPUT_DIR = 'visualization'  # TODO: пока не применяется, файл сохраняется рядом со скриптом/exe
     OUTPUT_FILENAME = 'visualization_pattern.html'
     SECTOR_ORDER_FILENAME = 'visualization_sector_order.html'
@@ -92,10 +89,10 @@ margin-bottom:0;"></pre>
 """
 
 
-def _write_html_with_diagnostics(fig, html_path, include_plotlyjs):
-    """Добавляет диагностику перед Plotly, чтобы ошибка не оставляла пустую страницу."""
+def _write_html_with_diagnostics(fig, html_path):
+    """Встраивает Plotly и диагностику в HTML для работы без интернета."""
     fig.write_html(
-        html_path, include_plotlyjs=include_plotlyjs, auto_open=False,
+        html_path, include_plotlyjs=True, include_mathjax=False, auto_open=False,
         post_script="window.__visualizationReady();",
     )
     path = Path(html_path)
@@ -218,32 +215,20 @@ def save_and_open(fig, filename: str) -> None:
     результата (см. open_in_browser).
     """
     html_path = get_writable_path(filename)
-    logger.info("Сохранение визуализации: %s (include_plotlyjs=%r)",
-                html_path, VisualizationConfig.INCLUDE_PLOTLYJS)
+    logger.info("Сохранение автономной визуализации: %s", html_path)
     try:
         # auto_open=False: открываем сами, чтобы поймать и залогировать ошибку
-        _write_html_with_diagnostics(fig, html_path, VisualizationConfig.INCLUDE_PLOTLYJS)
+        _write_html_with_diagnostics(fig, html_path)
     except Exception as e:
         logger.exception("Не удалось сохранить файл визуализации: %s", html_path)
-        # Встроенный plotly.min.js может отсутствовать в exe-сборке - тогда
-        # пробуем вариант с CDN: он требует интернет, но лучше, чем ничего
-        if VisualizationConfig.INCLUDE_PLOTLYJS != 'cdn':
-            try:
-                logger.warning("Повторная попытка с include_plotlyjs='cdn'")
-                _write_html_with_diagnostics(fig, html_path, 'cdn')
-            except Exception as e2:
-                logger.exception("Повторная попытка тоже не удалась")
-                messagebox.showerror(
-                    "Не удалось сохранить файл визуализации",
-                    f"Путь: {html_path}\n\n{type(e2).__name__}: {e2}"
-                )
-                return
-        else:
-            messagebox.showerror(
-                "Не удалось сохранить файл визуализации",
-                f"Путь: {html_path}\n\n{type(e).__name__}: {e}"
-            )
-            return
+        # CDN не используем: такой файл снова перестал бы работать без сети.
+        messagebox.showerror(
+            "Не удалось сохранить файл визуализации",
+            "Не удалось создать HTML для работы без интернета.\n\n"
+            f"Путь: {html_path}\n\n{type(e).__name__}: {e}\n\n"
+            "Если отсутствует plotly.min.js, установите полную сборку программы."
+        )
+        return
 
     size_mb = os.path.getsize(html_path) / (1024 * 1024)
     logger.info("Файл визуализации сохранён: %s (%.1f МБ)", html_path, size_mb)

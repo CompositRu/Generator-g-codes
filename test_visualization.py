@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import plotly.graph_objects as go
 
@@ -80,6 +80,15 @@ class TestVisualizationPattern(unittest.TestCase):
 
 
 class TestVisualizationHTML(unittest.TestCase):
+    def temporary_html_path(self):
+        notes_dir = Path(os.path.expanduser(
+            '~/notes_claude/Generator-g-codes/edge-visualization'
+        ))
+        notes_dir.mkdir(parents=True, exist_ok=True)
+        temporary_dir = tempfile.TemporaryDirectory(prefix='unittest-', dir=str(notes_dir))
+        self.addCleanup(temporary_dir.cleanup)
+        return Path(temporary_dir.name) / 'Визуализация паттерна & 100%.html'
+
     def test_saved_html_is_self_contained_and_diagnostic_before_browser_open(self):
         notes_dir = Path(os.path.expanduser(
             '~/notes_claude/Generator-g-codes/edge-visualization'
@@ -142,6 +151,52 @@ class TestVisualizationHTML(unittest.TestCase):
             messages.showerror.assert_not_called()
             messages.showwarning.assert_called_once()
             self.assertIn(str(html_path), messages.showwarning.call_args.args[1])
+
+    def test_missing_offline_bundle_reports_error_without_cdn_or_browser(self):
+        """Отсутствующий plotly.min.js не заменяется страницей, требующей сети."""
+        html_path = self.temporary_html_path()
+        figure = go.Figure(go.Scatter(x=[0, 1], y=[1, 0]))
+        with patch('gui.visualization.get_writable_path', return_value=str(html_path)), \
+                patch('plotly.io._html.get_plotlyjs',
+                      side_effect=FileNotFoundError('plotly.min.js is missing')) as bundle, \
+                patch('gui.visualization.open_in_browser') as open_browser, \
+                patch('gui.visualization.messagebox') as messages, \
+                self.assertLogs('gui.visualization', level='ERROR'):
+            visualization.save_and_open(figure, html_path.name)
+
+        bundle.assert_called_once_with()
+        open_browser.assert_not_called()
+        messages.showwarning.assert_not_called()
+        messages.showerror.assert_called_once()
+        message = messages.showerror.call_args.args[1]
+        self.assertIn(str(html_path), message)
+        self.assertIn('FileNotFoundError', message)
+        self.assertIn('plotly.min.js', message)
+        if html_path.exists():
+            parser = VisualizationHTMLParser()
+            parser.feed(html_path.read_text(encoding='utf-8'))
+            self.assertFalse(any('src' in script['attrs'] for script in parser.scripts))
+
+    def test_write_failure_does_not_retry_with_network_dependencies(self):
+        html_path = self.temporary_html_path()
+        figure = Mock()
+        figure.write_html.side_effect = OSError('Cannot write HTML')
+        with patch('gui.visualization.get_writable_path', return_value=str(html_path)), \
+                patch('gui.visualization.open_in_browser') as open_browser, \
+                patch('gui.visualization.messagebox') as messages, \
+                self.assertLogs('gui.visualization', level='ERROR'):
+            visualization.save_and_open(figure, html_path.name)
+
+        figure.write_html.assert_called_once()
+        arguments = figure.write_html.call_args.kwargs
+        self.assertIs(arguments['include_plotlyjs'], True)
+        self.assertIs(arguments['include_mathjax'], False)
+        self.assertIs(arguments['auto_open'], False)
+        open_browser.assert_not_called()
+        messages.showwarning.assert_not_called()
+        messages.showerror.assert_called_once()
+        self.assertIn(str(html_path), messages.showerror.call_args.args[1])
+        self.assertIn('OSError', messages.showerror.call_args.args[1])
 
 
 if __name__ == '__main__':
