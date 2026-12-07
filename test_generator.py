@@ -1077,6 +1077,7 @@ def run_tests(verbosity=2):
     # Новые правила и их сохранение проверяются и при запуске скрипта в CI.
     suite.addTests(loader.loadTestsFromName('test_traversal'))
     suite.addTests(loader.loadTestsFromName('test_traversal_ui'))
+    suite.addTests(loader.loadTestsFromName('test_visualization'))
 
     # Запускаем тесты
     runner = unittest.TextTestRunner(verbosity=verbosity)

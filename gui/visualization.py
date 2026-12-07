@@ -34,6 +34,76 @@ class VisualizationConfig:
     SECTOR_ORDER_FILENAME = 'visualization_sector_order.html'
 
 
+_VISUALIZATION_STATUS_HTML = """
+<div id="visualization-status" role="status" style="position:fixed;top:16px;left:16px;
+right:16px;z-index:10000;padding:16px;background:#fff;border:1px solid #94a3b8;
+border-radius:8px;font:16px sans-serif;color:#111827;">
+    <strong id="visualization-status-title">Загрузка графика…</strong>
+    <p>Если график не появился, проверьте, что JavaScript разрешён, а файл открыт
+    в современном браузере без режима Internet Explorer.</p>
+    <pre id="visualization-error" style="white-space:pre-wrap;overflow-wrap:break-word;
+margin-bottom:0;"></pre>
+</div>
+<noscript>
+    <style>#visualization-status {display:none;}</style>
+    <p style="padding:16px;font:16px sans-serif;">График не отображается, потому что
+    JavaScript отключён. Разрешите JavaScript для этого файла и обновите страницу.</p>
+</noscript>
+<script>
+(function () {
+    // ES5: сообщение об ошибке должно работать даже в режиме Internet Explorer.
+    var status = document.getElementById("visualization-status");
+    var title = document.getElementById("visualization-status-title");
+    var error = document.getElementById("visualization-error");
+    var ready = false;
+    var failed = false;
+
+    function showError(message) {
+        if (failed) {
+            return; // Сохраняем исходную ошибку, а не последующие ошибки Plotly.
+        }
+        failed = true;
+        status.style.display = "block";
+        status.style.borderColor = "#dc2626";
+        title.textContent = "Не удалось показать график";
+        error.textContent = String(message);
+    }
+
+    window.__visualizationReady = function () {
+        ready = true;
+        status.style.display = "none";
+    };
+    window.addEventListener("error", function (event) {
+        showError(event.message || "Ошибка выполнения JavaScript.");
+    });
+    window.addEventListener("unhandledrejection", function (event) {
+        var reason = event.reason;
+        showError(reason && reason.message ? reason.message : reason);
+    });
+    window.setTimeout(function () {
+        if (!ready && !failed) {
+            showError(typeof window.Plotly === "undefined"
+                ? "Библиотека графиков не загрузилась. Возможно, браузер заблокировал JavaScript."
+                : "Браузер не завершил построение графика.");
+        }
+    }, 15000);
+}());
+</script>
+"""
+
+
+def _write_html_with_diagnostics(fig, html_path, include_plotlyjs):
+    """Добавляет диагностику перед Plotly, чтобы ошибка не оставляла пустую страницу."""
+    fig.write_html(
+        html_path, include_plotlyjs=include_plotlyjs, auto_open=False,
+        post_script="window.__visualizationReady();",
+    )
+    path = Path(html_path)
+    html = path.read_text(encoding="utf-8")
+    html = html.replace("<body>", "<body>\n" + _VISUALIZATION_STATUS_HTML, 1)
+    path.write_text(html, encoding="utf-8")
+
+
 def expand_with_neighbors(points, cell_size_x, cell_size_y):
     """Для каждой точки добавляет 8 соседей (3×3 без центра). Возвращает список новых точек."""
     if not points:
@@ -152,11 +222,7 @@ def save_and_open(fig, filename: str) -> None:
                 html_path, VisualizationConfig.INCLUDE_PLOTLYJS)
     try:
         # auto_open=False: открываем сами, чтобы поймать и залогировать ошибку
-        fig.write_html(
-            html_path,
-            include_plotlyjs=VisualizationConfig.INCLUDE_PLOTLYJS,
-            auto_open=False
-        )
+        _write_html_with_diagnostics(fig, html_path, VisualizationConfig.INCLUDE_PLOTLYJS)
     except Exception as e:
         logger.exception("Не удалось сохранить файл визуализации: %s", html_path)
         # Встроенный plotly.min.js может отсутствовать в exe-сборке - тогда
@@ -164,7 +230,7 @@ def save_and_open(fig, filename: str) -> None:
         if VisualizationConfig.INCLUDE_PLOTLYJS != 'cdn':
             try:
                 logger.warning("Повторная попытка с include_plotlyjs='cdn'")
-                fig.write_html(html_path, include_plotlyjs='cdn', auto_open=False)
+                _write_html_with_diagnostics(fig, html_path, 'cdn')
             except Exception as e2:
                 logger.exception("Повторная попытка тоже не удалась")
                 messagebox.showerror(
@@ -250,6 +316,9 @@ def _plot_offsets(points, num_pitch, cell_size_x, cell_size_y, title="Патте
 
     fig = px.scatter(
         x=xs_all, y=ys_all, color=labels_all,
+        # Автоматический режим выбирает WebGL уже при >1000 точках с соседями.
+        # SVG работает и на компьютерах, где WebGL отключён или недоступен.
+        render_mode="svg",
         color_discrete_map=color_map,
         category_orders={"color": groups},
         labels={"x": "X", "y": "Y", "color": f"Слои (по {num_pitch} ударов)"},

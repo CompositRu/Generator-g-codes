@@ -16,7 +16,7 @@ from tkinter import Tk, messagebox
 from gui import GeneratorApp
 from utils.crossplatform_utils import get_resource_path, get_log_path
 
-APP_VERSION = "1.15.0"
+APP_VERSION = "1.15.1"
 APP_TITLE = f"Генератор G кодов для ИП станка v.{APP_VERSION}"
 
 # Путь к лог-файлу, определяется в setup_logging()
