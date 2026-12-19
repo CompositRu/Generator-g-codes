@@ -3,11 +3,13 @@
 from copy import deepcopy
 from contextlib import ExitStack
 import json
+import tkinter as tk
 import unittest
 from unittest.mock import patch
 
 from gui.head_config import HeadConfigDialog
 from gui.state import AppState
+from gui.ui_helpers import set_text
 
 
 HEADS_KEY = 'Игольницы (ИП головы)'
@@ -176,6 +178,73 @@ class TestHeadConfig(unittest.TestCase):
         with patch.object(self.dialog, '_rebuild_layout'):
             self.dialog._add_widget()
         self.assertEqual(set(self.dialog.head_data), {'г1', 'Г2', 'Г3'})
+
+    def _open_tk_dialog(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f'Для Tk-проверок нужен дисплей: {error}')
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        window = tk.Toplevel(root)
+        window.withdraw()
+        images = patch('gui.head_config.show_image')
+        images.start()
+        self.addCleanup(images.stop)
+        dialog = HeadConfigDialog(root, self.state)
+        with patch('gui.head_config.Toplevel', return_value=window):
+            dialog.show()
+        return dialog
+
+    def test_add_and_delete_preserve_unfinished_edits_and_compact_columns(self):
+        dialog = self._open_tk_dialog()
+        fields = dialog.widgets['лаб_Г1']
+        removed = dialog.widgets['Г2']['X']
+        draft = {'head_name': ' г1 ', 'X': '12', 'Y': '', 'path': 'new.png',
+                 'needle_spacing_x': '8.125', 'needle_spacing_y': '-'}
+        for key, text in draft.items():
+            set_text(fields[key], text)
+
+        dialog.add_button.invoke()
+        self.assertIn('Г3', dialog.widgets)  # Имя «г1» уже занято в черновике.
+        self.assertEqual(dialog.save_button.grid_info()['columnspan'], 3)
+        dialog.widgets['Г2']['delete_button'].invoke()
+
+        self.assertFalse(removed.winfo_exists())
+        self.assertEqual(sorted(w['frame'].grid_info()['column'] for w in dialog.widgets.values()),
+                         [0, 1])
+        for button in (dialog.add_button, dialog.save_button):
+            self.assertEqual(button.grid_info()['columnspan'], 2)
+        for key, text in draft.items():
+            self.assertIs(dialog.widgets['лаб_Г1'][key], fields[key])
+            self.assertEqual(fields[key].get(), text)
+        self.writer.assert_not_called()
+        self.messages.showerror.assert_not_called()
+
+        set_text(fields['Y'], '7')
+        set_text(fields['needle_spacing_y'], '9.25')
+        set_text(dialog.widgets['Г3']['head_name'], 'Г4')
+        dialog.save_button.invoke()
+        dialog.save_button.invoke()
+        self.assertEqual(self.saved_configs[0], self.saved_configs[1])
+        self.assertEqual(self.combo.get(), 'г1')
+        self.assertEqual(self.saved_configs[0][HEADS_KEY]['г1']['X'], 12)
+        set_text(fields['X'], '21')
+        dialog.widgets['Г4']['delete_button'].invoke()
+        self.assertEqual(list(dialog.widgets), ['г1'])
+        self.assertEqual(dialog.widgets['г1']['X'].get(), '21')
+        self.assertEqual(dialog.save_button.grid_info()['columnspan'], 1)
+
+    def test_unsaved_delete_and_readd_does_not_transfer_rotation(self):
+        self.state.rotated_heads = {'Г2'}
+        dialog = self._open_tk_dialog()
+        dialog.widgets['Г2']['delete_button'].invoke()
+        dialog.add_button.invoke()
+        dialog.add_button.invoke()
+        self.assertIn('Г2', dialog.widgets)
+        self.assertNotIn('Г2', dialog.rotated_heads)
+        self.assertEqual(self.state.rotated_heads, {'Г2'})
+        self.writer.assert_not_called()
 
     def test_nonfinite_spacing_in_second_head_blocks_entire_save(self):
         self.dialog.widgets['лаб_Г1']['X'].value = '10'

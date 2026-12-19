@@ -6,9 +6,9 @@
 
 import logging
 from math import inf
-from tkinter import Toplevel, Entry, Canvas, Button, Label, W, E, messagebox
+from tkinter import Toplevel, Frame, Entry, Canvas, Button, Label, W, E, messagebox
 from core.validator import HEADS_KEY, SELECTED_KEY, prepare_heads_for_save
-from gui.state import AppState
+from gui.state import AppState, swap_head_axes
 from gui.ui_helpers import set_text, show_image, centered_win
 from gui.data_manager import write_to_json_file
 from gui.tooltips import add_tooltip_by_name
@@ -40,127 +40,60 @@ class HeadConfigDialog:
         self.win = None
         self.widgets = {}
         self.head_data = {}  # Словарь с данными игольниц {имя: {X, Y, path}}
-
-    def _clear_all_widgets(self):
-        """Удаляет все виджеты игольниц из окна."""
-        for head_name, head_widgets in self.widgets.items():
-            for widget_name, widget in head_widgets.items():
-                try:
-                    widget.destroy()
-                except Exception as e:
-                    logger.error(f"Ошибка при удалении виджета {widget_name} для {head_name}: {e}")
-        self.widgets.clear()
-
+        # Удаление повёрнутой головы остаётся в диалоге до сохранения.
+        self.rotated_heads = state.rotated_heads.copy()
 
     def _rebuild_layout(self):
-        """Полностью пересоздаёт layout виджетов."""
+        """Переставляет колонки, сохраняя поля с ещё не законченным вводом."""
+        for name in self.widgets.keys() - self.head_data.keys():
+            self.widgets.pop(name)['frame'].destroy()
 
-        # Удаляем все существующие виджеты
-        self._clear_all_widgets()
+        for column, name in enumerate(sorted(self.head_data)):
+            if name not in self.widgets:
+                self.widgets[name] = self._create_widgets_for_head(name, self.head_data[name])
+            self.widgets[name]['frame'].grid(row=0, column=column)
 
-        # Создаём виджеты заново
-        column_index = 0
-        for head_name in sorted(self.head_data.keys()):
-            item = self.head_data[head_name]
-            self.widgets[head_name] = self._create_widgets_for_head(head_name, item, column_index)
-            column_index += 2
+        columns = max(1, len(self.head_data))
+        self.add_button.grid(column=0, columnspan=columns, row=1, sticky=W+E, padx=10)
+        self.save_button.grid(column=0, columnspan=columns, row=2, sticky=W+E, padx=10, pady=10)
 
-        # Обновляем позицию кнопок
-        total_columns = len(self.head_data) * 2
-        if total_columns == 0:
-            total_columns = 2  # Минимум 2 колонки даже если нет игольниц
+    def _create_widgets_for_head(self, name, item):
+        """Все поля одной игольницы перемещаются и удаляются вместе с её рамкой."""
+        frame = Frame(self.win)
+        name_entry = Entry(frame, justify='center')
+        set_text(name_entry, name)
+        name_entry.grid(columnspan=2, column=0, row=0)
 
-        self.add_button.grid(columnspan=total_columns, row=8, sticky=W+E, padx=10, pady=0)
-        self.save_button.grid(columnspan=total_columns, row=9, sticky=W+E, padx=10, pady=10)
-
-    def _create_widgets_for_head(self, section, item, column_index):
-        """
-        Создаёт виджеты для одной игольницы.
-
-        Args:
-            section: Название головы
-            item: Данные головы (X, Y, path)
-            column_index: Колонка для размещения (чётное число)
-
-        Returns:
-            dict с виджетами для данной головы
-        """
-        i = column_index
-
-        textfield_head_name = Entry(self.win, justify='center')
-        set_text(textfield_head_name, section)
-        textfield_head_name.grid(columnspan=2, column=i, row=0)
-
-        c = Canvas(self.win, width=200, height=200)
-        c.grid(columnspan=2, column=i, row=1)
+        canvas = Canvas(frame, width=200, height=200)
+        canvas.grid(columnspan=2, column=0, row=1)
         image_path = item.get('path')
         if not isinstance(image_path, str):
             image_path = 'введите имя'
-        show_image(c, image_path)
+        show_image(canvas, image_path)
 
-        label_x = Label(self.win, text='X')
-        label_x.grid(column=i, row=2)
-        add_tooltip_by_name(label_x, "Количество игл X")
+        widgets = {'frame': frame, 'head_name': name_entry, 'canvas': canvas}
+        fields = (
+            ('X', 'X', item.get('X', ''), 'Количество игл X'),
+            ('Y', 'Y', item.get('Y', ''), 'Количество игл Y'),
+            ('path', 'Файл', image_path, None),
+            ('needle_spacing_x', 'Расст. X (мм)', item.get('needle_spacing_x', 8.0), 'Расст. X (мм)'),
+            ('needle_spacing_y', 'Расст. Y (мм)', item.get('needle_spacing_y', 8.0), 'Расст. Y (мм)'),
+        )
+        for row, (key, title, value, tooltip) in enumerate(fields, start=2):
+            label = Label(frame, text=title)
+            label.grid(column=0, row=row)
+            entry = Entry(frame)
+            set_text(entry, str(value))
+            entry.grid(column=1, row=row)
+            if tooltip:
+                add_tooltip_by_name(label, tooltip)
+                add_tooltip_by_name(entry, tooltip)
+            widgets[key] = entry
 
-        label_y = Label(self.win, text='Y')
-        label_y.grid(column=i, row=3)
-        add_tooltip_by_name(label_y, "Количество игл Y")
-        label_path = Label(self.win, text='Файл')
-        label_path.grid(column=i, row=4)
-
-        textfield_x = Entry(self.win)
-        set_text(textfield_x, str(item.get('X', '')))
-        textfield_x.grid(column=i+1, row=2)
-        add_tooltip_by_name(textfield_x, "Количество игл X")
-
-        textfield_y = Entry(self.win)
-        set_text(textfield_y, str(item.get('Y', '')))
-        textfield_y.grid(column=i+1, row=3)
-        add_tooltip_by_name(textfield_y, "Количество игл Y")
-
-        path = Entry(self.win)
-        set_text(path, image_path)
-        path.grid(column=i+1, row=4)
-
-        # Поля для расстояния между иглами
-        label_spacing_x = Label(self.win, text='Расст. X (мм)')
-        label_spacing_x.grid(column=i, row=5)
-        add_tooltip_by_name(label_spacing_x, "Расст. X (мм)")
-
-        textfield_spacing_x = Entry(self.win)
-        set_text(textfield_spacing_x, str(item.get('needle_spacing_x', 8.0)))
-        textfield_spacing_x.grid(column=i+1, row=5)
-        add_tooltip_by_name(textfield_spacing_x, "Расст. X (мм)")
-
-        label_spacing_y = Label(self.win, text='Расст. Y (мм)')
-        label_spacing_y.grid(column=i, row=6)
-        add_tooltip_by_name(label_spacing_y, "Расст. Y (мм)")
-
-        textfield_spacing_y = Entry(self.win)
-        set_text(textfield_spacing_y, str(item.get('needle_spacing_y', 8.0)))
-        textfield_spacing_y.grid(column=i+1, row=6)
-        add_tooltip_by_name(textfield_spacing_y, "Расст. Y (мм)")
-
-        delete_button = Button(self.win, text='Удалить', command=self._make_delete_func(section))
-        delete_button.grid(columnspan=2, column=i, row=7, sticky=W+E, padx=10, pady=10)
-
-        head_widgets = {
-            "head_name": textfield_head_name,
-            "canvas": c,
-            "label_x": label_x,
-            "label_y": label_y,
-            "label_path": label_path,
-            "label_spacing_x": label_spacing_x,
-            "label_spacing_y": label_spacing_y,
-            "delete_button": delete_button,
-            "X": textfield_x,
-            "Y": textfield_y,
-            "path": path,
-            "needle_spacing_x": textfield_spacing_x,
-            "needle_spacing_y": textfield_spacing_y,
-        }
-
-        return head_widgets
+        delete = Button(frame, text='Удалить', command=self._make_delete_func(name))
+        delete.grid(columnspan=2, column=0, row=7, sticky=W+E, padx=10, pady=10)
+        widgets['delete_button'] = delete
+        return widgets
 
     def _make_delete_func(self, head):
         """Создаёт функцию удаления для кнопки."""
@@ -169,17 +102,17 @@ class HeadConfigDialog:
                 messagebox.showerror("Ошибка", f"Игольница {head} не найдена")
                 return
 
-            # Удаляем из данных
             self.head_data.pop(head)
-
-            # Пересоздаём весь layout
+            self.rotated_heads.discard(head)
             self._rebuild_layout()
         return f
 
     def _add_widget(self):
         """Добавляет новую голову."""
-        # Находим свободный индекс для новой головы
+        # Ключи до сохранения могут отличаться от имён, уже введённых оператором.
         existing_names = {name.strip().casefold() for name in self.head_data}
+        existing_names.update(widget['head_name'].get().strip().casefold()
+                              for widget in self.widgets.values())
         idx = 1
         while f'г{idx}' in existing_names:
             idx += 1
@@ -195,7 +128,6 @@ class HeadConfigDialog:
             "path": "введите имя"
         }
 
-        # Пересоздаём весь layout
         self._rebuild_layout()
 
     def _save_data_heads(self):
@@ -241,18 +173,23 @@ class HeadConfigDialog:
             )
             return
 
-        # Выбор должен ссылаться на новое имя уже в записываемом JSON.
-        updated_config = dict(self.state.heads)
-        updated_config[HEADS_KEY] = updated_heads
-        updated_config[SELECTED_KEY] = selected_head
+        # В редакторе меняем каталог. Сам поворот записывается вместе с каркасом
+        # из главного окна, поэтому на диске правки пока остаются в прежних осях.
+        rotated = {new for old, new in renamed_heads.items() if old in self.rotated_heads}
+        disk_heads = {name: swap_head_axes(head) if name in rotated else head
+                      for name, head in updated_heads.items()}
+        config = {**self.state.heads, HEADS_KEY: disk_heads, SELECTED_KEY: selected_head}
         try:
-            write_to_json_file(get_resource_path('data/heads.json'), updated_config)
+            write_to_json_file(get_resource_path('data/heads.json'), config)
         except OSError as exc:
             logger.exception('Ошибка сохранения игольниц')
             messagebox.showerror('Игольницы не сохранены', str(exc), parent=self.win)
             return
 
-        self.state.heads.update(updated_config)
+        self.state.heads[HEADS_KEY] = updated_heads
+        self.state.heads[SELECTED_KEY] = selected_head
+        self.state.rotated_heads = rotated
+        self.rotated_heads = rotated.copy()
         self.head_data = {name: dict(head) for name, head in updated_heads.items()}
         self.widgets = {new: self.widgets[old] for old, new in renamed_heads.items()}
         for old, name in renamed_heads.items():
@@ -300,6 +237,7 @@ class HeadConfigDialog:
                                    text='Сохранить',
                                    bg='ivory4',
                                    command=self._save_data_heads)
+        add_tooltip_by_name(self.save_button, 'Сохранить игольницы')
 
         # Создаём виджеты
         self._rebuild_layout()

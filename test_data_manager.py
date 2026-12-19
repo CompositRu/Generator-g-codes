@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from gui.data_manager import is_opened_file, load_heads_json, write_to_json_file
+from gui.data_manager import (is_opened_file, load_data_json, load_heads_json,
+                              write_configs, write_to_json_file)
 
 
 class TestConfigFiles(unittest.TestCase):
@@ -81,6 +82,79 @@ class TestConfigFiles(unittest.TestCase):
         self.assertEqual(other.read_bytes(), b'keep')
         with patch('builtins.open', side_effect=PermissionError):
             self.assertTrue(is_opened_file(self.path))
+
+
+class TestPairedSave(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.data_path = self.directory / 'data.json'
+        self.heads_path = self.directory / 'heads.json'
+        self.old_data = b'{ "X" : 280,  "Y" : 320 }\r\n'
+        self.old_heads = b'{"X":4,"Y":33}'
+        self.data_path.write_bytes(self.old_data)
+        self.heads_path.write_bytes(self.old_heads)
+        self.data = {'X': 320, 'Y': 280}
+        self.heads = {'X': 33, 'Y': 4}
+        paths = patch('gui.data_manager.get_resource_path',
+                      side_effect=lambda path: self.directory / Path(path).name)
+        paths.start()
+        self.addCleanup(paths.stop)
+
+    def assert_original_pair(self):
+        self.assertEqual(self.data_path.read_bytes(), self.old_data)
+        self.assertEqual(self.heads_path.read_bytes(), self.old_heads)
+        self.assertCountEqual(self.directory.iterdir(), [self.data_path, self.heads_path])
+
+    def test_write_failures_before_replacement_leave_both_originals(self):
+        for failures in ([OSError('диск заполнен')], [None, OSError('диск заполнен')]):
+            with self.subTest(file=len(failures)), \
+                    patch('gui.data_manager.os.fsync', side_effect=failures), \
+                    patch('gui.data_manager.os.replace') as replace:
+                with self.assertRaisesRegex(OSError, 'диск заполнен'):
+                    write_configs(self.data, self.heads)
+                replace.assert_not_called()
+                self.assert_original_pair()
+
+    def test_failed_replace_restores_pair_then_retry_succeeds(self):
+        replace = os.replace
+        for target in (self.data_path, self.heads_path):
+            def replace_unless_locked(source, destination):
+                if destination == target:
+                    raise PermissionError('файл занят')
+                replace(source, destination)
+
+            with self.subTest(file=target), \
+                    patch('gui.data_manager.os.replace', side_effect=replace_unless_locked):
+                with self.assertRaisesRegex(OSError, 'файл занят') as error:
+                    write_configs(self.data, self.heads)
+                self.assertIn(str(target), str(error.exception))
+                self.assert_original_pair()
+
+        write_configs(self.data, self.heads)
+        self.assertEqual(load_data_json(), self.data)
+        self.assertEqual(load_heads_json(), self.heads)
+        self.assertCountEqual(self.directory.iterdir(), [self.data_path, self.heads_path])
+
+    def test_failed_rollback_reports_inconsistent_pair(self):
+        replace = os.replace
+
+        def fail_after_first(source, destination):
+            if self.data_path.read_bytes() != self.old_data:
+                raise PermissionError('отказ замены')
+            replace(source, destination)
+
+        with patch('gui.data_manager.os.replace', side_effect=fail_after_first):
+            with self.assertRaisesRegex(OSError, 'несогласованы') as error:
+                write_configs(self.data, self.heads)
+        self.assertIn(str(self.data_path), str(error.exception))
+        self.assertIn(str(self.heads_path), str(error.exception))
+        self.assertEqual(load_data_json(), self.data)
+        self.assertEqual(self.heads_path.read_bytes(), self.old_heads)
+        backup, = self.directory.glob('*.bak')
+        self.assertIn(str(backup), str(error.exception))
+        self.assertEqual(backup.read_bytes(), self.old_data)
 
 
 if __name__ == '__main__':

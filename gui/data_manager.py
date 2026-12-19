@@ -7,7 +7,9 @@
 import json
 import logging
 import os
+import shutil
 import tempfile
+from contextlib import contextmanager
 from tkinter import BooleanVar, messagebox
 from tkinter.ttk import Combobox
 from core.validator import HEADS_KEY
@@ -112,8 +114,20 @@ def recursion_saver(widget_dict):
     return data_dict
 
 
-def write_to_json_file(file_name, data_dict):
-    """Атомарно заменяет JSON. При отказе записи сообщает путь через OSError."""
+def _remove_temp(path):
+    if path is None:
+        return
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass  # os.replace уже перенёс файл.
+    except OSError:
+        logger.exception("Не удалось удалить временный файл %s", path)
+
+
+@contextmanager
+def _prepared_json(file_name, data_dict):
+    """Готовит JSON рядом с целевым файлом и убирает его при отказе замены."""
     temp_path = None
     try:
         directory = os.path.dirname(os.path.abspath(file_name))
@@ -128,16 +142,59 @@ def write_to_json_file(file_name, data_dict):
                 os.fchmod(f.fileno(), os.stat(file_name).st_mode & 0o777)
             os.fsync(f.fileno())
         # В Windows перед заменой временный файл должен быть закрыт.
-        os.replace(temp_path, file_name)
-        temp_path = None
+        yield temp_path
+    finally:
+        _remove_temp(temp_path)
+
+
+def write_to_json_file(file_name, data_dict):
+    """Атомарно заменяет JSON. При отказе записи сообщает путь через OSError."""
+    try:
+        with _prepared_json(file_name, data_dict) as prepared:
+            os.replace(prepared, file_name)
     except (OSError, TypeError, ValueError) as e:
         raise OSError(f"Не удалось сохранить файл конфигурации:\n{file_name}\n\n{e}") from e
-    finally:
-        if temp_path is not None:
+
+
+def write_configs(data, heads):
+    """Сохраняет задание и игольницы вместе, откатывая первую замену при сбое второй."""
+    data_path = get_resource_path('data/data.json')
+    heads_path = get_resource_path('data/heads.json')
+    backup = None
+    try:
+        # Обе записи, включая сброс на диск, завершаются до первой замены.
+        with _prepared_json(data_path, data) as new_data, \
+                _prepared_json(heads_path, heads) as new_heads:
+            # Копируем исходник как есть, включая ручное форматирование и права.
+            backup = new_data + '.bak'
             try:
-                os.unlink(temp_path)
-            except OSError:
-                logger.exception("Не удалось удалить временный файл %s", temp_path)
+                shutil.copy2(data_path, backup)
+            except FileNotFoundError as e:
+                if e.filename != os.fspath(data_path):
+                    raise
+                backup = None
+            os.replace(new_data, data_path)
+            try:
+                os.replace(new_heads, heads_path)
+            except OSError as write_error:
+                try:
+                    if backup is None:
+                        os.unlink(data_path)
+                    else:
+                        os.replace(backup, data_path)
+                except OSError as rollback_error:
+                    recovery = f"\nКопия исходного data.json находится в {backup}" if backup else ""
+                    backup = None  # При неудачном откате оставить копию для восстановления.
+                    raise OSError(
+                        f"Ошибка замены heads.json: {write_error}\n"
+                        f"Не удалось восстановить data.json: {rollback_error}\n"
+                        f"Настройки игольницы и каркаса могут быть несогласованы.{recovery}"
+                    ) from rollback_error
+                raise
+    except (OSError, TypeError, ValueError) as e:
+        raise OSError(f"Не удалось сохранить настройки:\n{data_path}\n{heads_path}\n\n{e}") from e
+    finally:
+        _remove_temp(backup)
 
 
 def load_data_json():

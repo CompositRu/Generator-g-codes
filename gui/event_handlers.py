@@ -12,9 +12,8 @@ from core.traversal import (DIRECTION_AUTO, DIRECTION_X, DIRECTION_Y, ORDER_OPTI
                             resolve_direction)
 from core.validator import HEADS_KEY, SELECTED_KEY, prepare_heads_for_save
 from gui.state import AppState
-from gui.data_manager import recursion_saver, write_to_json_file
+from gui.data_manager import recursion_saver, write_configs
 from gui.ui_helpers import show_image, show_error
-from utils.crossplatform_utils import get_resource_path
 
 logger = logging.getLogger(__name__)
 
@@ -201,11 +200,7 @@ class EventHandlers:
         """Поворачивает геометрию и явное направление, сохраняя правила ролей."""
         settings = self.state.read_traversal_settings()
         head_name = self.state.wd_right['Комбобокс выбор головы'].get()
-        head = self.state.heads['Игольницы (ИП головы)'][head_name]
-        head['X'], head['Y'] = head['Y'], head['X']
-        head['needle_spacing_x'], head['needle_spacing_y'] = (
-            head.get('needle_spacing_y', 8.0), head.get('needle_spacing_x', 8.0)
-        )
+        self.state.rotate_head(head_name)
         for group in ('Габариты каркаса', 'Количество шагов головы'):
             entries = self.state.wd_left[group]
             old_x, old_y = entries['X'].get(), entries['Y'].get()
@@ -244,19 +239,14 @@ class EventHandlers:
             return
         config = {**self.state.heads, HEADS_KEY: heads, SELECTED_KEY: selected}
         try:
-            write_to_json_file(get_resource_path('data/data.json'), data_to_json)
+            write_configs(data_to_json, config)
         except OSError as exc:
-            logger.exception('Ошибка сохранения параметров задания')
+            logger.exception('Ошибка сохранения задания и игольниц')
             show_error('Настройки не сохранены', exc=exc)
-            return
-        try:
-            write_to_json_file(get_resource_path('data/heads.json'), config)
-        except OSError as exc:
-            logger.exception('Ошибка сохранения игольниц')
-            show_error('Игольницы не сохранены', 'Параметры задания уже записаны в data.json.', exc=exc)
             return
 
         self.state.heads.update(config)
+        self.state.rotated_heads.clear()
         combo['values'] = list(heads)
         self.on_traversal_geometry_change()
 

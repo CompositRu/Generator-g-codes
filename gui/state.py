@@ -6,6 +6,17 @@
 
 from dataclasses import dataclass, field
 from core.traversal import NEW_KEYS, TraversalSettings
+from core.validator import HEADS_KEY
+
+
+def swap_head_axes(head: dict) -> dict:
+    """Возвращает копию игольницы с переставленными осями."""
+    return {
+        **head,
+        'X': head['Y'], 'Y': head['X'],
+        'needle_spacing_x': head.get('needle_spacing_y', 8.0),
+        'needle_spacing_y': head.get('needle_spacing_x', 8.0),
+    }
 
 
 @dataclass
@@ -26,6 +37,15 @@ class AppState:
 
     # Выбранные значения
     selected_type_frame_size: str = ""
+    # Головы, у которых оси поменялись относительно последнего сохранения с каркасом.
+    rotated_heads: set = field(default_factory=set)
+
+    def rotate_head(self, name: str):
+        """Два поворота одной головы возвращают её в сохранённую ориентацию."""
+        heads = self.heads[HEADS_KEY]
+        # Уже начатая генерация продолжает использовать прежнюю геометрию.
+        self.heads[HEADS_KEY] = {**heads, name: swap_head_axes(heads[name])}
+        self.rotated_heads ^= {name}
 
     def read_traversal_settings(self) -> TraversalSettings:
         """Читает роли полос, сохраняя прежнюю схему до фактического изменения."""
