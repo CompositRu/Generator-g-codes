@@ -165,6 +165,106 @@ class TestTraversalUI(unittest.TestCase):
         self.assertEqual(app.state.wd_right['Комбобокс выбор головы'].get(),
                          config['Выбранная игольница (ИП игольница)'])
 
+    def test_invalid_heads_stay_available_for_repair_but_not_for_generation(self):
+        config = make_config()
+        head = config['Игольницы (ИП головы)']['Г1']
+        invalid = {
+            'Г1': dict(head, X=0),
+            'Г2': dict(head, Y=-1),
+            'Г3': dict(head, needle_spacing_x=float('nan')),
+            'Г4': dict(head, needle_spacing_y=float('inf')),
+            'Г5': None,
+        }
+        for field in ('X', 'Y', 'path'):
+            invalid[f'Без {field}'] = {k: v for k, v in head.items() if k != field}
+        config['Игольницы (ИП головы)'] = {
+            **invalid, 'Г9': dict(head, needle_spacing_x=0.125), 'Альфа': head,
+        }
+        for selected in ('Пропавшая', 'Г1'):
+            config['Выбранная игольница (ИП игольница)'] = selected
+            with self.subTest(selected=selected), patch('gui.app.show_error'), \
+                    self.assertLogs('gui.widgets', level='WARNING'), \
+                    patch('gui.widgets.messagebox.showwarning') as warning:
+                app = self._app(config)
+                warning.assert_called_once()
+                self.assertIn('Г9', warning.call_args.args[1])
+                state = app.state
+                self.assertCountEqual(state.heads['Игольницы (ИП головы)'],
+                                      config['Игольницы (ИП головы)'])
+                combo = state.wd_right['Комбобокс выбор головы']
+                self.assertEqual(tuple(combo['values']), ('Г9', 'Альфа'))
+                self.assertEqual(combo.get(), 'Г9')
+                self.assertEqual(state.heads['Выбранная игольница (ИП игольница)'], 'Г9')
+                data = GenerationController(app.window, state)._get_data_for_generating()
+                self.assertEqual(CommandGenerator(data).cell_size_x, 0.125)
+                with patch('gui.event_handlers.write_to_json_file') as write, \
+                        patch('gui.event_handlers.messagebox.showerror') as error:
+                    app.handlers.on_save()
+                error.assert_called_once()
+                write.assert_not_called()
+
+    def test_main_save_normalizes_nonpositive_values_before_enabling_head(self):
+        config = make_config()
+        heads = config['Игольницы (ИП головы)']
+        heads['Г2'] = dict(heads['Г1'], X=-3, needle_spacing_y=0)
+        with patch('gui.widgets.messagebox.showwarning'), \
+                self.assertLogs('gui.widgets', level='WARNING'):
+            app = self._app(config)
+        combo = app.state.wd_right['Комбобокс выбор головы']
+        self.assertEqual(tuple(combo['values']), ('Г1',))
+        with patch('gui.event_handlers.write_to_json_file') as write:
+            app.handlers.on_save()
+        saved = write.call_args_list[1].args[1]
+        self.assertEqual(saved, app.state.heads)
+        self.assertEqual(saved['Игольницы (ИП головы)']['Г2'],
+                         dict(heads['Г2'], X=1, needle_spacing_y=1))
+        self.assertEqual(tuple(combo['values']), ('Г1', 'Г2'))
+        self.assertEqual(combo.get(), 'Г1')
+
+    def test_main_save_reports_failure_of_either_file_and_does_not_apply_corrections(self):
+        state = self._state(make_config())
+        state.heads['Игольницы (ИП головы)']['Г1']['X'] = 0
+        before = deepcopy(state.heads)
+        for failures in ([OSError('data.json')], [None, OSError('heads.json')]):
+            with self.subTest(file=str(failures[-1])), \
+                    patch('gui.event_handlers.write_to_json_file', side_effect=failures) as write, \
+                    patch('gui.event_handlers.show_error') as error, \
+                    self.assertLogs('gui.event_handlers', level='ERROR'):
+                EventHandlers(state).on_save()
+                self.assertEqual(write.call_count, len(failures))
+                error.assert_called_once()
+                self.assertIs(error.call_args.kwargs['exc'], failures[-1])
+                if len(failures) == 2:
+                    self.assertIn('data.json', error.call_args.args[1])
+                self.assertEqual(state.heads, before)
+
+    def test_selected_head_matches_actual_name_ignoring_case(self):
+        config = make_config()
+        heads = config['Игольницы (ИП головы)']
+        heads['Г2'] = dict(heads['Г1'], X=5)
+        config['Выбранная игольница (ИП игольница)'] = 'г2'
+        with patch('gui.widgets.messagebox.showwarning'):
+            state = self._app(config).state
+        self.assertEqual(state.wd_right['Комбобокс выбор головы'].get(), 'Г2')
+        self.assertEqual(state.heads['Выбранная игольница (ИП игольница)'], 'Г2')
+
+    def test_head_names_differing_only_in_case_are_rejected_on_load(self):
+        config = make_config()
+        heads = config['Игольницы (ИП головы)']
+        heads['г1'] = dict(heads['Г1'], X=5)
+        with patch('gui.app.show_error'), patch('gui.widgets.messagebox.showwarning'), \
+                self.assertLogs('gui.app', level='ERROR'), \
+                self.assertRaisesRegex(RuntimeError, '(?i)повтор|дублик'):
+            self._app(config)
+
+    def test_no_usable_heads_reports_config_error(self):
+        config = make_config()
+        config['Игольницы (ИП головы)']['Г1']['X'] = 0
+        with patch('gui.app.show_error'), patch('gui.widgets.messagebox.showwarning'), \
+                self.assertLogs('gui.app', level='ERROR'), \
+                self.assertRaisesRegex(RuntimeError, r'heads\.json'):
+            self._app(config)
+
     def test_empty_heads_report_clear_error(self):
         config = make_config()
         config['Игольницы (ИП головы)'] = {}

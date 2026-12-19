@@ -6,16 +6,27 @@
 
 import json
 import logging
+import os
+import tempfile
 from tkinter import BooleanVar, messagebox
 from tkinter.ttk import Combobox
-from os import rename as rename_file
-from os.path import exists as is_existed
+from core.validator import HEADS_KEY
 from utils.crossplatform_utils import get_resource_path
 
 logger = logging.getLogger(__name__)
 
 
-def _load_json_config(relative_path: str):
+def _unique_keys(pairs):
+    """Не даёт json.load молча заменить первую одноимённую запись последней."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Повторяется ключ «{key}».")
+        result[key] = value
+    return result
+
+
+def _load_json_config(relative_path: str, *, object_pairs_hook=None):
     """
     Загружает JSON-конфиг с понятным сообщением об ошибке.
 
@@ -26,7 +37,7 @@ def _load_json_config(relative_path: str):
     path = get_resource_path(relative_path)
     try:
         with open(path, 'r', encoding='utf-8-sig') as f:
-            return json.load(f)
+            return json.load(f, object_pairs_hook=object_pairs_hook)
     except FileNotFoundError:
         logger.error("Не найден файл конфигурации: %s", path)
         raise RuntimeError(
@@ -39,26 +50,22 @@ def _load_json_config(relative_path: str):
             f"Повреждён файл конфигурации:\n{path}\n\n"
             f"Строка {e.lineno}, позиция {e.colno}: {e.msg}"
         ) from None
+    except ValueError as e:
+        raise RuntimeError(f"Повреждён файл конфигурации:\n{path}\n\n{e}") from None
     except OSError as e:
         logger.exception("Не удалось прочитать файл конфигурации %s", path)
         raise RuntimeError(f"Не удалось прочитать файл:\n{path}\n\n{e}") from None
 
 
 def is_opened_file(filename):
-    """
-    Проверяет, открыт ли файл в другой программе.
-
-    Returns:
-        True если файл заблокирован, False если свободен или не существует
-    """
-    if is_existed(filename):
-        try:
-            rename_file(filename, 'test.test')
-            rename_file('test.test', filename)
+    """Проверяет доступ к существующему файлу без создания и изменения."""
+    try:
+        with open(filename, 'r+b'):
             return False
-        except OSError:
-            return True
-    return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
 
 
 def recursion_saver(widget_dict):
@@ -106,19 +113,31 @@ def recursion_saver(widget_dict):
 
 
 def write_to_json_file(file_name, data_dict):
-    """
-    Записывает данные в JSON файл.
-
-    Args:
-        file_name: Путь к файлу
-        data_dict: Словарь с данными для записи
-    """
-    if is_opened_file(file_name):
-        return
-    with open(file_name, 'w', encoding='utf-8-sig') as f:
-        f.write(json.dumps(data_dict,
-                            ensure_ascii=False,
-                            indent=4))
+    """Атомарно заменяет JSON. При отказе записи сообщает путь через OSError."""
+    temp_path = None
+    try:
+        directory = os.path.dirname(os.path.abspath(file_name))
+        with tempfile.NamedTemporaryFile(
+            'w', dir=directory, encoding='utf-8-sig', delete=False,
+        ) as f:
+            temp_path = f.name
+            json.dump(data_dict, f, ensure_ascii=False, indent=4, allow_nan=False)
+            f.flush()
+            # У временного файла в Linux права 0600. Сохраняем доступ к общей конфигурации.
+            if os.name == 'posix' and os.path.isfile(file_name):
+                os.fchmod(f.fileno(), os.stat(file_name).st_mode & 0o777)
+            os.fsync(f.fileno())
+        # В Windows перед заменой временный файл должен быть закрыт.
+        os.replace(temp_path, file_name)
+        temp_path = None
+    except (OSError, TypeError, ValueError) as e:
+        raise OSError(f"Не удалось сохранить файл конфигурации:\n{file_name}\n\n{e}") from e
+    finally:
+        if temp_path is not None:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                logger.exception("Не удалось удалить временный файл %s", temp_path)
 
 
 def load_data_json():
@@ -138,7 +157,7 @@ def load_heads_json():
     Returns:
         Словарь с конфигурацией игольниц
     """
-    return _load_json_config('data/heads.json')
+    return _load_json_config('data/heads.json', object_pairs_hook=_unique_keys)
 
 
 def migrate_heads_data(heads_dict: dict, data_dict: dict) -> dict:
@@ -159,8 +178,11 @@ def migrate_heads_data(heads_dict: dict, data_dict: dict) -> dict:
     default_x = global_spacing.get("X", 8.0)
     default_y = global_spacing.get("Y", 8.0)
 
-    # Мигрируем каждую игольницу
-    for head_name, head_data in heads_dict["Игольницы (ИП головы)"].items():
+    if not isinstance(heads_dict, dict) or not isinstance(heads_dict.get(HEADS_KEY), dict):
+        raise RuntimeError(f'В heads.json ожидается раздел «{HEADS_KEY}» со списком игольниц.')
+    for head_data in heads_dict[HEADS_KEY].values():
+        if not isinstance(head_data, dict):
+            continue  # Ошибочную запись можно будет исправить через «Настроить».
         if "needle_spacing_x" not in head_data:
             head_data["needle_spacing_x"] = default_x
         if "needle_spacing_y" not in head_data:

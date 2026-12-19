@@ -43,7 +43,7 @@ def validate_generation_params(data_dict):
     # Проверяем наличие всех ключей в json файле
     message = check_dict_keys(data_dict)
     if message != '':
-        messagebox.showerror('Отсутствует параметр в json файле', message)
+        messagebox.showerror('Некорректные параметры генерации', message)
         return False
 
     # Проверяем файл

@@ -10,6 +10,7 @@ from math import ceil, isfinite
 from tkinter import BooleanVar, TclError, messagebox
 from core.traversal import (DIRECTION_AUTO, DIRECTION_X, DIRECTION_Y, ORDER_OPTIONS,
                             resolve_direction)
+from core.validator import HEADS_KEY, SELECTED_KEY, prepare_heads_for_save
 from gui.state import AppState
 from gui.data_manager import recursion_saver, write_to_json_file
 from gui.ui_helpers import show_image, show_error
@@ -230,13 +231,33 @@ class EventHandlers:
             "options": self.state.type_frame_size_list
         }
 
-        write_to_json_file(get_resource_path('data/data.json'), data_to_json)
-
         combo = self.state.wd_right["Комбобокс выбор головы"]
-        head_name = combo.get()
-        self.state.heads['Выбранная игольница (ИП игольница)'] = head_name
+        try:
+            heads = prepare_heads_for_save(self.state.heads[HEADS_KEY].items())
+        except ValueError as exc:
+            messagebox.showerror('Настройки не сохранены',
+                                 f'{exc}\nИсправьте игольницу в окне «Настроить».')
+            return
+        selected = combo.get()
+        if selected not in heads:
+            messagebox.showerror('Настройки не сохранены', 'Выберите игольницу.')
+            return
+        config = {**self.state.heads, HEADS_KEY: heads, SELECTED_KEY: selected}
+        try:
+            write_to_json_file(get_resource_path('data/data.json'), data_to_json)
+        except OSError as exc:
+            logger.exception('Ошибка сохранения параметров задания')
+            show_error('Настройки не сохранены', exc=exc)
+            return
+        try:
+            write_to_json_file(get_resource_path('data/heads.json'), config)
+        except OSError as exc:
+            logger.exception('Ошибка сохранения игольниц')
+            show_error('Игольницы не сохранены', 'Параметры задания уже записаны в data.json.', exc=exc)
+            return
 
-        write_to_json_file(get_resource_path('data/heads.json'), self.state.heads)
+        self.state.heads.update(config)
+        combo['values'] = list(heads)
         self.on_traversal_geometry_change()
 
     def on_setup(self):

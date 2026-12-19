@@ -1,7 +1,8 @@
-"""Переименование игольниц сохраняет согласованный выбор и геометрию."""
+"""Проверки выбора, переименования и сохранения геометрии игольниц."""
 
 from copy import deepcopy
 from contextlib import ExitStack
+import json
 import unittest
 from unittest.mock import patch
 
@@ -19,6 +20,12 @@ class Field:
 
     def get(self):
         return self.value
+
+    def delete(self, start, end):
+        self.value = ''
+
+    def insert(self, index, value):
+        self.value = str(value)
 
 
 class DeleteButton:
@@ -122,6 +129,88 @@ class TestHeadConfig(unittest.TestCase):
         self.assertEqual(saved[HEADS_KEY]['Г9']['X'], 4)
         self.assertEqual(saved[HEADS_KEY]['Г9']['Y'], 33)
 
+    def test_renaming_and_repeated_save_preserve_exact_spacing(self):
+        for key, value in (('needle_spacing_x', 8.125), ('needle_spacing_y', 0.001)):
+            self.state.heads[HEADS_KEY]['Г2'][key] = value
+            self.dialog.head_data['Г2'][key] = value
+            self.dialog.widgets['Г2'][key].value = str(value)
+        self.dialog.widgets['лаб_Г1']['head_name'].value = 'Г9'
+        self.dialog.widgets['лаб_Г1']['needle_spacing_x'].value = '0.125'
+
+        self.dialog._save_data_heads()
+        self.dialog._save_data_heads()
+
+        self.assertEqual(len(self.saved_configs), 2)
+        self.assertEqual(self.saved_configs[0], self.saved_configs[1])
+        saved = self.saved_configs[0][HEADS_KEY]
+        self.assertEqual(saved['Г2']['needle_spacing_x'], 8.125)
+        self.assertEqual(saved['Г2']['needle_spacing_y'], 0.001)
+        self.assertEqual(saved['Г9']['needle_spacing_x'], 0.125)
+        self.assertEqual(self.state.heads[HEADS_KEY], saved)
+
+    def test_nonpositive_counts_and_spacing_become_one_in_file_state_and_form(self):
+        keys = ('X', 'Y', 'needle_spacing_x', 'needle_spacing_y')
+        for name, values in [('лаб_Г1', ('0', '-3', '0', '-0.25')),
+                             ('Г2', ('-0.5', '0.0', '-1.5', '0.0'))]:
+            for key, value in zip(keys, values):
+                self.dialog.widgets[name][key].value = value
+
+        self.dialog._save_data_heads()
+
+        self.writer.assert_called_once()
+        self.messages.showerror.assert_not_called()
+        saved = self.saved_configs[0][HEADS_KEY]
+        self.assertEqual(self.state.heads[HEADS_KEY], saved)
+        self.assertEqual(self.dialog.head_data, saved)
+        for name in ('лаб_Г1', 'Г2'):
+            for key in keys:
+                with self.subTest(head=name, field=key):
+                    self.assertEqual(saved[name][key], 1)
+                    self.assertEqual(float(self.dialog.widgets[name][key].get()), 1)
+
+        self.dialog._save_data_heads()
+        self.assertEqual(json.dumps(self.saved_configs[0]), json.dumps(self.saved_configs[1]))
+
+    def test_auto_name_avoids_existing_lowercase_name(self):
+        self.dialog.head_data['г1'] = self.dialog.head_data.pop('лаб_Г1')
+        with patch.object(self.dialog, '_rebuild_layout'):
+            self.dialog._add_widget()
+        self.assertEqual(set(self.dialog.head_data), {'г1', 'Г2', 'Г3'})
+
+    def test_nonfinite_spacing_in_second_head_blocks_entire_save(self):
+        self.dialog.widgets['лаб_Г1']['X'].value = '10'
+        for key in ('needle_spacing_x', 'needle_spacing_y'):
+            field = self.dialog.widgets['Г2'][key]
+            original_value = field.get()
+            for value in ('nan', 'inf', '-inf', '1e999'):
+                with self.subTest(field=key, value=value):
+                    original_state = deepcopy(self.state.heads)
+                    field.value = value
+                    self.writer.reset_mock()
+                    self.messages.reset_mock()
+                    self.head_change.reset_mock()
+
+                    self.dialog._save_data_heads()
+
+                    self.writer.assert_not_called()
+                    self.messages.showerror.assert_called_once()
+                    self.head_change.assert_not_called()
+                    self.assertEqual(self.state.heads, original_state)
+                    self.assertEqual(self.dialog.head_data, original_state[HEADS_KEY])
+            field.value = original_value
+
+    def test_names_must_be_unique_ignoring_case_and_surrounding_spaces(self):
+        original_state = deepcopy(self.state.heads)
+        self.dialog.widgets['лаб_Г1']['head_name'].value = 'Г1'
+        self.dialog.widgets['Г2']['head_name'].value = ' г1 '
+
+        self.dialog._save_data_heads()
+
+        self.writer.assert_not_called()
+        self.messages.showerror.assert_called_once()
+        self.assertEqual(self.state.heads, original_state)
+        self.assertEqual(self.dialog.head_data, original_state[HEADS_KEY])
+
     def test_invalid_names_leave_all_data_and_files_unchanged(self):
         for invalid_name in ('', '   ', 'лаб_Г1'):
             with self.subTest(name=invalid_name):
@@ -174,9 +263,11 @@ class TestHeadConfig(unittest.TestCase):
         self.dialog.widgets['лаб_Г1']['head_name'].value = 'Г9'
         self.writer.side_effect = OSError('Конфигурацию нельзя записать')
 
-        with self.assertRaises(OSError):
+        with self.assertLogs('gui.head_config', level='ERROR'):
             self.dialog._save_data_heads()
 
+        self.messages.showerror.assert_called_once()
+        self.assertIn('Конфигурацию нельзя записать', self.messages.showerror.call_args.args[1])
         self.assertEqual(self.state.heads, original_state)
         self.assertEqual(self.dialog.head_data, original_heads)
         self.assertEqual(self.dialog.widgets, original_widgets)

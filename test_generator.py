@@ -12,6 +12,7 @@ import json
 import warnings
 from typing import List, Tuple
 from core import (
+    check_dict_keys,
     generate_G_codes_file,
     generate_offset_list,
     get_nx_ny,
@@ -23,6 +24,7 @@ from core import (
     get_sector_indices,
 )
 from core.command_generator import CommandGenerator
+from core.version import APP_VERSION
 
 
 def parse_gcode_line(line: str) -> Tuple[str, str]:
@@ -427,6 +429,29 @@ class TestEdgeCases(unittest.TestCase):
             "Выбранная игольница (ИП игольница)": "Тестовая_игольница"
         }
 
+    def test_invalid_geometry_is_rejected_before_generating_commands(self):
+        config = self.get_minimal_config()
+        head = config["Игольницы (ИП головы)"]["Тестовая_игольница"]
+        head.update(needle_spacing_x=8.125, needle_spacing_y=0.25)
+        self.assertEqual(check_dict_keys(config), '')
+        for field, value in (('X', 0), ('Y', True), ('Y', 1.25),
+                             ('needle_spacing_x', float('nan')),
+                             ('needle_spacing_y', float('inf')),
+                             ('needle_spacing_y', -1), ('needle_spacing_x', 1e308)):
+            with self.subTest(field=field, value=value):
+                original = head[field]
+                head[field] = value
+                self.assertIn('Тестовая_игольница', check_dict_keys(config))
+                with self.assertRaises(ValueError):
+                    CommandGenerator(config)
+                head[field] = original
+
+    def test_legacy_nonfinite_spacing_is_rejected(self):
+        config = self.get_minimal_config()
+        config['Расстояние между иглами (мм)']['Y'] = float('-inf')
+        with self.assertRaisesRegex(ValueError, 'Шаг игл по Y'):
+            CommandGenerator(config)
+
     def test_single_layer_generation(self):
         """Тест: генерация файла с одним слоем."""
         config = self.get_minimal_config()
@@ -560,6 +585,13 @@ class TestEdgeCases(unittest.TestCase):
 
         try:
             generate_G_codes_file(config, lambda x: None)
+
+            with open(output_file, encoding='utf-8') as f:
+                content = f.read()
+            versions = [line.partition(':')[2].strip() for line in content.splitlines()
+                        if line.startswith('; Версия программы')]
+            self.assertEqual(versions, [APP_VERSION])
+            self.assertLess(content.index('Версия программы'), content.index('] layer'))
 
             commands = extract_commands_from_file(output_file)
 
@@ -1079,6 +1111,7 @@ def run_tests(verbosity=2):
     suite.addTests(loader.loadTestsFromName('test_traversal_ui'))
     suite.addTests(loader.loadTestsFromName('test_visualization'))
     suite.addTests(loader.loadTestsFromName('test_head_config'))
+    suite.addTests(loader.loadTestsFromName('test_data_manager'))
 
     # Запускаем тесты
     runner = unittest.TextTestRunner(verbosity=verbosity)

@@ -4,20 +4,75 @@
 Проверяет наличие всех необходимых параметров в словаре конфигурации.
 """
 
+from math import inf, isfinite
 from typing import Dict, Any
 
 from .traversal import NEW_KEYS
 
+HEADS_KEY = "Игольницы (ИП головы)"
+SELECTED_KEY = "Выбранная игольница (ИП игольница)"
+
+
+def head_geometry_error(x, y, spacing_x, spacing_y) -> str:
+    """Проверяет геометрию, в том числе при вызове генератора без GUI."""
+    for axis, count, spacing in (('X', x, spacing_x), ('Y', y, spacing_y)):
+        if type(count) is not int or count <= 0:
+            return f'Количество игл по {axis} должно быть целым положительным числом.'
+        if type(spacing) not in (int, float) or not 0 < spacing < inf:
+            return f'Шаг игл по {axis} должен быть конечным положительным числом.'
+        try:
+            finite_size = isfinite(count * spacing)
+        except OverflowError:
+            finite_size = False
+        if not finite_size:
+            return f'Размер игольницы по {axis} слишком велик.'
+    return ''
+
+
+def head_error(name, head) -> str:
+    """Возвращает причину, по которой запись heads.json нельзя использовать."""
+    if not isinstance(name, str) or not name.strip():
+        return 'Имя игольницы не должно быть пустым.'
+    if not isinstance(head, dict):
+        return 'Отсутствуют параметры игольницы.'
+    if not isinstance(head.get('path'), str):
+        return 'Не задано имя файла изображения (path).'
+    return head_geometry_error(head.get('X'), head.get('Y'),
+                               head.get('needle_spacing_x'), head.get('needle_spacing_y'))
+
+
+def prepare_heads_for_save(items):
+    """Проверяет пары (имя, параметры) до сборки словаря, сохраняя исходные данные."""
+    result = {}
+    seen = set()
+    for name, head in items:
+        key = name.strip().casefold()
+        if key in seen:
+            raise ValueError(f'Имя игольницы «{name}» повторяется без учёта регистра.')
+        seen.add(key)
+        if isinstance(head, dict):
+            head = head.copy()
+            for field in ('X', 'Y', 'needle_spacing_x', 'needle_spacing_y'):
+                value = head.get(field)
+                # Бесконечность и NaN должны дать ошибку, а положительный шаг может быть < 1.
+                if type(value) in (int, float) and -inf < value <= 0:
+                    head[field] = 1 if field in ('X', 'Y') else 1.0
+        error = head_error(name, head)
+        if error:
+            raise ValueError(f'Игольница «{name}». {error}')
+        result[name] = head
+    return result
+
 
 def check_dict_keys(data_dict: Dict[str, Any]) -> str:
     """
-    Проверяет наличие всех необходимых ключей в словаре конфигурации.
+    Проверяет обязательные ключи и параметры выбранной игольницы.
 
     Args:
         data_dict: Словарь с параметрами генерации
 
     Returns:
-        Пустая строка если всё ОК, иначе имя отсутствующего параметра
+        Пустая строка при успехе, иначе имя отсутствующего параметра или описание ошибки.
     """
     base_list = [
         "Количество слоёв",
@@ -35,12 +90,10 @@ def check_dict_keys(data_dict: Dict[str, Any]) -> str:
         "Коэффициент случайных смещений",
         "Автоматическая генерация имени файла"
     ]
-    heads_list = ["Игольницы (ИП головы)", "Выбранная игольница (ИП игольница)"]
     pattern_list = ['Кол-во ударов']
     probivka_list = ['Пробивка с нарастанием глубины', 'Начальная глубина удара (мм)', 'Глубина удара (мм)']
     xy_list = ['X', 'Y']
     position_list = ['X', 'Y', 'Z', 'Пауза в конце слоя (сек)', 'Звуковой сигнал (сек)', 'Режим звукового сигнала', 'Рост Z с каждым слоем']
-    head_parameters_list = ['X', 'Y', 'path', 'needle_spacing_x', 'needle_spacing_y']
 
     for item in base_list:
         if item not in data_dict:
@@ -68,15 +121,13 @@ def check_dict_keys(data_dict: Dict[str, Any]) -> str:
         if item not in data_dict["Позиция при ручной укладки слоя"]:
             return item + ' в ' + "Позиция при ручной укладки слоя"
 
-    for item in heads_list:
+    for item in (HEADS_KEY, SELECTED_KEY):
         if item not in data_dict:
             return item
 
-    head_name = data_dict["Выбранная игольница (ИП игольница)"]
-    head_data = data_dict["Игольницы (ИП головы)"][head_name]
-
-    for item in head_parameters_list:
-        if item not in head_data:
-            return item + ' в игольнице ' + head_name
-
-    return ''
+    name = data_dict[SELECTED_KEY]
+    heads = data_dict[HEADS_KEY]
+    if not isinstance(heads, dict) or not isinstance(name, str) or name not in heads:
+        return f'Выбранная игольница «{name}» отсутствует в heads.json.'
+    error = head_error(name, heads[name])
+    return f'Игольница «{name}». {error}' if error else ''

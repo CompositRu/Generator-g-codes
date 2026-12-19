@@ -9,6 +9,7 @@
 from typing import TextIO, Any
 from dataclasses import dataclass
 from .commands import GCodeCommand, Layer
+from .version import APP_VERSION
 
 
 @dataclass
@@ -80,6 +81,8 @@ class GCodeFormatter:
         """
         w = self.FIELD_WIDTH_NORMAL
 
+        self._write_empty_line()
+        self._write_info('Версия программы', APP_VERSION, w)
         self._write_empty_line()
         self._write_info('ИП голова', params.head_name, w)
         self._write_empty_line()

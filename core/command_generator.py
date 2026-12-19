@@ -18,6 +18,7 @@ from .geometry import (generate_offset_list, get_nx_ny, get_sector_indices,
                        ROW_DIRECTION_ALONG_X, ROW_DIRECTION_ALONG_Y)
 from .traversal import (TraversalSettings, resolve_direction, DIRECTION_Y,
                         ORDER_CENTER, ORDER_SEQUENTIAL)
+from .validator import HEADS_KEY, SELECTED_KEY, head_geometry_error
 
 
 def r(x):
@@ -53,17 +54,18 @@ class CommandGenerator:
         d = self._data
 
         # Базовые параметры - читаем spacing из выбранной игольницы
-        head_name = d['Выбранная игольница (ИП игольница)']
-        head_data = d['Игольницы (ИП головы)'][head_name]
-
-        # Поддержка старого формата (fallback для обратной совместимости)
-        if 'needle_spacing_x' in head_data:
-            self.cell_size_x = head_data['needle_spacing_x']
-            self.cell_size_y = head_data['needle_spacing_y']
-        else:
-            # Fallback для старых конфигураций (если миграция не сработала)
-            self.cell_size_x = d.get('Расстояние между иглами (мм)', {}).get('X', 8.0)
-            self.cell_size_y = d.get('Расстояние между иглами (мм)', {}).get('Y', 8.0)
+        self.head_name = d[SELECTED_KEY]
+        head_data = d[HEADS_KEY][self.head_name]
+        self.needles_x = head_data.get('X')
+        self.needles_y = head_data.get('Y')
+        # Старые конфигурации содержат общий шаг в data.json.
+        legacy = d.get('Расстояние между иглами (мм)', {})
+        self.cell_size_x = head_data.get('needle_spacing_x', legacy.get('X', 8.0))
+        self.cell_size_y = head_data.get('needle_spacing_y', legacy.get('Y', 8.0))
+        error = head_geometry_error(self.needles_x, self.needles_y,
+                                    self.cell_size_x, self.cell_size_y)
+        if error:
+            raise ValueError(f'Игольница «{self.head_name}». {error}')
 
         self.num_pitch = d['Параметры паттерна']['Кол-во ударов']
         self.generate_nx_ny = d['Параметры паттерна']['Автоматическое определение формы паттерна']
@@ -91,11 +93,6 @@ class CommandGenerator:
         self.amount_virtual_layers = d['Количество пустых слоёв']
         self.layer_thickness = d['Толщина слоя (мм)']
         self.dist_to_material = d['Расстояние от каркаса до головы перед ударом (мм)']
-
-        # Голова
-        self.head_name = d['Выбранная игольница (ИП игольница)']
-        self.needles_x = d['Игольницы (ИП головы)'][self.head_name]['X']
-        self.needles_y = d['Игольницы (ИП головы)'][self.head_name]['Y']
 
         # Позиция укладки
         self.layer_laying_position_x = d['Позиция при ручной укладки слоя']['X']

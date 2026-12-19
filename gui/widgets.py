@@ -9,6 +9,7 @@ from tkinter import (Frame, Label, Entry, Checkbutton, Radiobutton, Button,
                       Canvas, IntVar, BooleanVar, N, S, W, E, messagebox)
 from tkinter.ttk import Combobox
 from core.traversal import DIRECTION_OPTIONS, ORDER_OPTIONS, NEW_KEYS
+from core.validator import HEADS_KEY, SELECTED_KEY, head_error
 from gui.ui_helpers import set_text, show_image, open_log_file
 from gui.tooltips import add_tooltip_by_name
 
@@ -132,6 +133,48 @@ def create_left_panel(frame, data_dict, type_frame_size_list, selected_type_fram
     return widget_dict, labels_dict
 
 
+def _available_heads(heads):
+    """Ограничивает выбор исправными записями, оставляя остальные для редактора."""
+    names = {}
+    available = []
+    errors = []
+    for name, head in heads[HEADS_KEY].items():
+        key = name.strip().casefold()
+        if key in names:
+            raise RuntimeError(
+                f'В heads.json повторяются имена игольниц «{names[key]}» и «{name}». '
+                'Исправьте имена в файле. Регистр не учитывается.'
+            )
+        names[key] = name
+        error = head_error(name, head)
+        if error:
+            errors.append(f'«{name}» — {error}')
+        else:
+            available.append(name)
+
+    if not available:
+        raise RuntimeError('В heads.json нет игольниц, пригодных для работы. '
+                           'Проверьте конфигурацию.\n' + '\n'.join(errors))
+
+    previous = heads.get(SELECTED_KEY)
+    selected = names.get(previous.strip().casefold()) if isinstance(previous, str) else None
+    warnings = []
+    if selected not in available:
+        selected = available[0]
+        reason = (f'Выбранная игольница «{previous}» недоступна.'
+                  if previous else 'Игольница не выбрана.')
+        warnings.append(f'{reason}\nВыбрана первая исправная игольница «{selected}».')
+    if errors:
+        warnings.append('Следующие игольницы можно исправить в окне «Настроить».\n'
+                        + '\n'.join(errors))
+    heads[SELECTED_KEY] = selected
+    if warnings:
+        message = '\n\n'.join(warnings)
+        logger.warning('%s', message)
+        messagebox.showwarning('Проверьте настройки игольниц', message)
+    return available
+
+
 def create_right_panel_top(frame, heads):
     """
     Создаёт верхнюю часть правой панели (выбор головы).
@@ -143,21 +186,7 @@ def create_right_panel_top(frame, heads):
     Returns:
         dict с виджетами ("Полотно", "Комбобокс выбор головы", "Лейблы с количеством игл")
     """
-    val = list(heads["Игольницы (ИП головы)"])
-    if not val:
-        raise RuntimeError("В heads.json нет игольниц. Добавьте хотя бы одну игольницу.")
-    selected_head = heads.get("Выбранная игольница (ИП игольница)")
-    if selected_head not in val:
-        first_head = val[0]
-        logger.warning("Выбранная игольница %r отсутствует; выбрана первая: %r",
-                       selected_head, first_head)
-        heads["Выбранная игольница (ИП игольница)"] = first_head
-        messagebox.showwarning(
-            "Игольница не найдена",
-            f"Выбранная игольница «{selected_head}» отсутствует в конфигурации.\n\n"
-            f"Выбрана первая игольница из списка: «{first_head}»."
-        )
-        selected_head = first_head
+    val = _available_heads(heads)
 
     canvas = Canvas(frame, width=200, height=200)
     canvas.grid(columnspan=2, row=0)
@@ -166,7 +195,7 @@ def create_right_panel_top(frame, heads):
     lab.grid(column=0, row=1)
 
     combo = Combobox(frame, width=10, values=val, state='readonly')
-    combo.current(val.index(selected_head))
+    combo.set(heads[SELECTED_KEY])
     combo.grid(column=1, row=1)
     add_tooltip_by_name(lab, "ИП голова")  # Добавляем tooltip к лейблу
     add_tooltip_by_name(combo, "ИП голова")  # Добавляем tooltip к комбобоксу

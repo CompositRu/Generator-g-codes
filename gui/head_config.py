@@ -5,7 +5,9 @@
 '''
 
 import logging
+from math import inf
 from tkinter import Toplevel, Entry, Canvas, Button, Label, W, E, messagebox
+from core.validator import HEADS_KEY, SELECTED_KEY, prepare_heads_for_save
 from gui.state import AppState
 from gui.ui_helpers import set_text, show_image, centered_win
 from gui.data_manager import write_to_json_file
@@ -13,6 +15,13 @@ from gui.tooltips import add_tooltip_by_name
 from utils.crossplatform_utils import get_resource_path
 
 logger = logging.getLogger(__name__)
+
+
+def _needle_count(text):
+    """Нули и отрицательные значения допустимы и в записи с точкой."""
+    if -inf < float(text) <= 0:
+        return 1
+    return int(text)
 
 
 class HeadConfigDialog:
@@ -84,7 +93,10 @@ class HeadConfigDialog:
 
         c = Canvas(self.win, width=200, height=200)
         c.grid(columnspan=2, column=i, row=1)
-        show_image(c, item['path'])
+        image_path = item.get('path')
+        if not isinstance(image_path, str):
+            image_path = 'введите имя'
+        show_image(c, image_path)
 
         label_x = Label(self.win, text='X')
         label_x.grid(column=i, row=2)
@@ -97,17 +109,17 @@ class HeadConfigDialog:
         label_path.grid(column=i, row=4)
 
         textfield_x = Entry(self.win)
-        set_text(textfield_x, item['X'])
+        set_text(textfield_x, str(item.get('X', '')))
         textfield_x.grid(column=i+1, row=2)
         add_tooltip_by_name(textfield_x, "Количество игл X")
 
         textfield_y = Entry(self.win)
-        set_text(textfield_y, item['Y'])
+        set_text(textfield_y, str(item.get('Y', '')))
         textfield_y.grid(column=i+1, row=3)
         add_tooltip_by_name(textfield_y, "Количество игл Y")
 
         path = Entry(self.win)
-        set_text(path, item['path'])
+        set_text(path, image_path)
         path.grid(column=i+1, row=4)
 
         # Поля для расстояния между иглами
@@ -116,7 +128,7 @@ class HeadConfigDialog:
         add_tooltip_by_name(label_spacing_x, "Расст. X (мм)")
 
         textfield_spacing_x = Entry(self.win)
-        set_text(textfield_spacing_x, item.get('needle_spacing_x', 8.0))
+        set_text(textfield_spacing_x, str(item.get('needle_spacing_x', 8.0)))
         textfield_spacing_x.grid(column=i+1, row=5)
         add_tooltip_by_name(textfield_spacing_x, "Расст. X (мм)")
 
@@ -125,7 +137,7 @@ class HeadConfigDialog:
         add_tooltip_by_name(label_spacing_y, "Расст. Y (мм)")
 
         textfield_spacing_y = Entry(self.win)
-        set_text(textfield_spacing_y, item.get('needle_spacing_y', 8.0))
+        set_text(textfield_spacing_y, str(item.get('needle_spacing_y', 8.0)))
         textfield_spacing_y.grid(column=i+1, row=6)
         add_tooltip_by_name(textfield_spacing_y, "Расст. Y (мм)")
 
@@ -167,13 +179,9 @@ class HeadConfigDialog:
     def _add_widget(self):
         """Добавляет новую голову."""
         # Находим свободный индекс для новой головы
-        existing_indices = []
-        for name in self.head_data.keys():
-            if name.startswith("Г") and name[1:].isdigit():
-                existing_indices.append(int(name[1:]))
-
+        existing_names = {name.strip().casefold() for name in self.head_data}
         idx = 1
-        while idx in existing_indices:
+        while f'г{idx}' in existing_names:
             idx += 1
 
         name = f"Г{idx}"
@@ -195,59 +203,34 @@ class HeadConfigDialog:
 
         combo = self.state.wd_right["Комбобокс выбор головы"]
         current_head = combo.get()
-        updated_heads = {}
-        updated_widgets = {}
+        rows = []
         renamed_heads = {}
 
         # Сначала проверяем весь набор, не меняя сохранённые данные.
         for head_name, head in self.head_data.items():
             widget = self.widgets[head_name]
+            new_name = widget['head_name'].get().strip()
             try:
-                x = int(widget['X'].get())
-                y = int(widget['Y'].get())
-                spacing_x = round(float(widget['needle_spacing_x'].get()), 2)
-                spacing_y = round(float(widget['needle_spacing_y'].get()), 2)
-                path = widget['path'].get()
-                new_name = widget['head_name'].get().strip()
-
-                # Валидация количества игл
-                if x <= 0 or y <= 0:
-                    messagebox.showerror('Ошибка валидации',
-                                       f'Количество игл должно быть больше нуля для {head_name}')
-                    return
-
-                # Валидация расстояния между иглами
-                if spacing_x <= 0 or spacing_y <= 0:
-                    messagebox.showerror('Ошибка валидации',
-                                       f'Расстояние между иглами должно быть больше нуля для {head_name}')
-                    return
-
-                if not new_name:
-                    messagebox.showerror('Ошибка валидации',
-                                       'Имя игольницы не должно быть пустым')
-                    return
-                if new_name in updated_heads:
-                    messagebox.showerror('Ошибка валидации',
-                                       f'Имя игольницы {new_name} повторяется')
-                    return
-
-                updated_head = dict(head)
-                updated_head.update({
-                    "X": x,
-                    "Y": y,
-                    "needle_spacing_x": spacing_x,
-                    "needle_spacing_y": spacing_y,
-                    "path": path
-                })
-                updated_heads[new_name] = updated_head
-                updated_widgets[new_name] = widget
-                renamed_heads[head_name] = new_name
-
+                rows.append((new_name, {
+                    **head,
+                    'X': _needle_count(widget['X'].get()),
+                    'Y': _needle_count(widget['Y'].get()),
+                    'needle_spacing_x': float(widget['needle_spacing_x'].get()),
+                    'needle_spacing_y': float(widget['needle_spacing_y'].get()),
+                    'path': widget['path'].get(),
+                }))
             except ValueError:
-                messagebox.showerror('Смотри, что пишешь!',
-                                   'Количеством игл может быть только целое число, '
-                                   'расстояние между иглами - числом с точкой')
+                messagebox.showerror('Ошибка валидации',
+                                     f'Игольница «{new_name}». Укажите целое количество игл '
+                                     'и числовой шаг по каждой оси.')
                 return
+            renamed_heads[head_name] = new_name
+
+        try:
+            updated_heads = prepare_heads_for_save(rows)
+        except ValueError as exc:
+            messagebox.showerror('Ошибка валидации', str(exc))
+            return
 
         selected_head = renamed_heads.get(current_head, current_head)
         if selected_head not in updated_heads:
@@ -260,15 +243,25 @@ class HeadConfigDialog:
 
         # Выбор должен ссылаться на новое имя уже в записываемом JSON.
         updated_config = dict(self.state.heads)
-        updated_config["Игольницы (ИП головы)"] = updated_heads
-        updated_config["Выбранная игольница (ИП игольница)"] = selected_head
-        write_to_json_file(get_resource_path('data/heads.json'), updated_config)
+        updated_config[HEADS_KEY] = updated_heads
+        updated_config[SELECTED_KEY] = selected_head
+        try:
+            write_to_json_file(get_resource_path('data/heads.json'), updated_config)
+        except OSError as exc:
+            logger.exception('Ошибка сохранения игольниц')
+            messagebox.showerror('Игольницы не сохранены', str(exc), parent=self.win)
+            return
 
         self.state.heads.update(updated_config)
         self.head_data = {name: dict(head) for name, head in updated_heads.items()}
-        self.widgets = updated_widgets
-        for head_name, widget in self.widgets.items():
-            widget['delete_button'].config(command=self._make_delete_func(head_name))
+        self.widgets = {new: self.widgets[old] for old, new in renamed_heads.items()}
+        for old, name in renamed_heads.items():
+            widget = self.widgets[name]
+            if old != name:
+                widget['delete_button'].config(command=self._make_delete_func(name))
+            set_text(widget['head_name'], name)
+            for key in ('X', 'Y', 'needle_spacing_x', 'needle_spacing_y'):
+                set_text(widget[key], updated_heads[name][key])
 
         # Сохраняем явный выбор, а не позицию в изменившемся списке.
         combo['values'] = list(self.head_data.keys())
@@ -295,8 +288,8 @@ class HeadConfigDialog:
 
         # Копируем данные из state в head_data
         self.head_data = {}
-        for section, item in self.state.heads["Игольницы (ИП головы)"].items():
-            self.head_data[section] = dict(item)  # Копия словаря
+        for section, item in self.state.heads[HEADS_KEY].items():
+            self.head_data[section] = dict(item) if isinstance(item, dict) else {}
 
         # Создаём кнопки (они будут использоваться в _rebuild_layout)
         self.add_button = Button(self.win,
