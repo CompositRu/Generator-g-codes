@@ -195,17 +195,20 @@ class HeadConfigDialog:
 
         combo = self.state.wd_right["Комбобокс выбор головы"]
         current_head = combo.get()
-        self.state.heads['Выбранная игольница (ИП игольница)'] = current_head
+        updated_heads = {}
+        updated_widgets = {}
+        renamed_heads = {}
 
-        # Проверка и сохранение данных из виджетов обратно в head_data
-        for head_name, widget in self.widgets.items():
+        # Сначала проверяем весь набор, не меняя сохранённые данные.
+        for head_name, head in self.head_data.items():
+            widget = self.widgets[head_name]
             try:
                 x = int(widget['X'].get())
                 y = int(widget['Y'].get())
                 spacing_x = round(float(widget['needle_spacing_x'].get()), 2)
                 spacing_y = round(float(widget['needle_spacing_y'].get()), 2)
                 path = widget['path'].get()
-                new_name = widget['head_name'].get()
+                new_name = widget['head_name'].get().strip()
 
                 # Валидация количества игл
                 if x <= 0 or y <= 0:
@@ -219,42 +222,57 @@ class HeadConfigDialog:
                                        f'Расстояние между иглами должно быть больше нуля для {head_name}')
                     return
 
-                # Обновляем данные
-                if new_name != head_name:
-                    # Переименование
-                    self.head_data[new_name] = self.head_data.pop(head_name)
-                    head_name = new_name
+                if not new_name:
+                    messagebox.showerror('Ошибка валидации',
+                                       'Имя игольницы не должно быть пустым')
+                    return
+                if new_name in updated_heads:
+                    messagebox.showerror('Ошибка валидации',
+                                       f'Имя игольницы {new_name} повторяется')
+                    return
 
-                self.head_data[head_name] = {
+                updated_head = dict(head)
+                updated_head.update({
                     "X": x,
                     "Y": y,
                     "needle_spacing_x": spacing_x,
                     "needle_spacing_y": spacing_y,
                     "path": path
-                }
+                })
+                updated_heads[new_name] = updated_head
+                updated_widgets[new_name] = widget
+                renamed_heads[head_name] = new_name
 
-            except ValueError as e:
+            except ValueError:
                 messagebox.showerror('Смотри, что пишешь!',
                                    'Количеством игл может быть только целое число, '
                                    'расстояние между иглами - числом с точкой')
                 return
 
-        # Сохраняем в state
-        self.state.heads["Игольницы (ИП головы)"].clear()
-        self.state.heads["Игольницы (ИП головы)"].update(self.head_data)
+        selected_head = renamed_heads.get(current_head, current_head)
+        if selected_head not in updated_heads:
+            messagebox.showerror(
+                'Ошибка валидации',
+                f'Выбранная игольница {current_head} удалена. '
+                'Сначала выберите другую игольницу в основном окне.'
+            )
+            return
 
-        # Сохраняем в файл
-        write_to_json_file(get_resource_path('data/heads.json'), self.state.heads)
+        # Выбор должен ссылаться на новое имя уже в записываемом JSON.
+        updated_config = dict(self.state.heads)
+        updated_config["Игольницы (ИП головы)"] = updated_heads
+        updated_config["Выбранная игольница (ИП игольница)"] = selected_head
+        write_to_json_file(get_resource_path('data/heads.json'), updated_config)
 
-        # Обновляем комбобокс
-        combo = self.state.wd_right["Комбобокс выбор головы"]
-        try:
-            old_idx = combo['values'].index(current_head)
-        except ValueError:
-            old_idx = 0
+        self.state.heads.update(updated_config)
+        self.head_data = {name: dict(head) for name, head in updated_heads.items()}
+        self.widgets = updated_widgets
+        for head_name, widget in self.widgets.items():
+            widget['delete_button'].config(command=self._make_delete_func(head_name))
 
+        # Сохраняем явный выбор, а не позицию в изменившемся списке.
         combo['values'] = list(self.head_data.keys())
-        combo.current(old_idx if old_idx < len(combo['values']) else 0)
+        combo.set(selected_head)
 
         # Обновляем главное окно - вызываем on_head_change
         from gui.event_handlers import EventHandlers

@@ -1078,6 +1078,7 @@ def run_tests(verbosity=2):
     suite.addTests(loader.loadTestsFromName('test_traversal'))
     suite.addTests(loader.loadTestsFromName('test_traversal_ui'))
     suite.addTests(loader.loadTestsFromName('test_visualization'))
+    suite.addTests(loader.loadTestsFromName('test_head_config'))
 
     # Запускаем тесты
     runner = unittest.TextTestRunner(verbosity=verbosity)

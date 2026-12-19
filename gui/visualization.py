@@ -6,7 +6,6 @@
 
 import logging
 import os
-import subprocess
 import sys
 import webbrowser
 from math import hypot
@@ -121,10 +120,8 @@ def log_windows_associations():
     """
     Пишет в лог, какие обработчики зарегистрированы в Windows.
 
-    Ключевой момент: webbrowser.open() отдаёт URL вида file:///... в ShellExecute,
-    а протокол file: в Windows регистрируют не все браузеры. Firefox регистрирует,
-    Edge - обычно нет, и тогда ShellExecute отвечает "нет приложения для этой
-    операции", webbrowser.open() молча возвращает False и ничего не открывается.
+    Ассоциации для HTTP, расширения .html и протокола file: могут отличаться.
+    Эти сведения помогают сравнить открытие файла и открытие его URI.
     """
     if not sys.platform.startswith('win'):
         return
@@ -161,46 +158,32 @@ def log_windows_associations():
 
 def open_in_browser(path) -> bool:
     """
-    Открывает файл в браузере. Возвращает True, если удалось.
+    Передаёт запрос открытия HTML. Возвращает True, если запрос принят.
 
-    Пробуем несколько способов по очереди: на Windows с Edge по умолчанию
-    webbrowser.open() молча возвращает False, потому что протокол file:
-    не зарегистрирован - нужен запасной путь через ассоциацию для .html.
+    В Windows сначала используем файловую ассоциацию, как при двойном клике
+    в Проводнике. Успех webbrowser.open(file_uri) не подтверждает загрузку
+    локального HTML, поэтому URI остаётся только запасным способом.
     """
     abs_path = os.path.abspath(path)
-    uri = Path(abs_path).as_uri()  # корректно кодирует пробелы и кириллицу в пути
 
     log_windows_associations()
 
-    # 1. Штатный способ - через протокол file:
-    try:
-        if webbrowser.open(uri):
-            logger.info("Браузер открыт через webbrowser.open: %s", uri)
-            return True
-        logger.warning("webbrowser.open вернул False (протокол file: не зарегистрирован?): %s", uri)
-    except Exception:
-        logger.exception("Ошибка webbrowser.open для %s", uri)
-
-    # 2. Windows: ассоциация для расширения .html (обычный путь, не URL)
-    if hasattr(os, 'startfile'):
+    if sys.platform.startswith('win'):
         try:
             os.startfile(abs_path)
-            logger.info("Браузер открыт через os.startfile: %s", abs_path)
+            logger.info("Запрос открытия HTML передан Windows: %s", abs_path)
             return True
         except Exception:
             logger.exception("Ошибка os.startfile для %s", abs_path)
 
-    # 3. Windows: последняя попытка - команда start оболочки
-    if sys.platform.startswith('win'):
-        try:
-            subprocess.Popen(
-                ['cmd', '/c', 'start', '', abs_path],
-                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-            )
-            logger.info("Браузер открыт через cmd start: %s", abs_path)
+    uri = Path(abs_path).as_uri()
+    try:
+        if webbrowser.open(uri):
+            logger.info("Запрос открытия HTML передан браузеру: %s", uri)
             return True
-        except Exception:
-            logger.exception("Ошибка cmd start для %s", abs_path)
+        logger.warning("webbrowser.open вернул False: %s", uri)
+    except Exception:
+        logger.exception("Ошибка webbrowser.open для %s", uri)
 
     logger.error("Не удалось открыть браузер ни одним из способов: %s", abs_path)
     return False

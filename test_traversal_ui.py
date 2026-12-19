@@ -132,6 +132,49 @@ class TestTraversalUI(unittest.TestCase):
         self.assertEqual(write.call_count, 2)
         return write.call_args_list[0].args[1]
 
+    def test_unknown_selected_head_warns_and_uses_first_for_generation_and_save(self):
+        config = make_config()
+        head = deepcopy(config['Игольницы (ИП головы)']['Г1'])
+        config['Игольницы (ИП головы)'] = {'Г9': head, 'Альфа': deepcopy(head)}
+        config['Выбранная игольница (ИП игольница)'] = 'лаб_Г1'
+        with patch('gui.widgets.messagebox.showwarning') as warning, \
+                self.assertLogs('gui.widgets', level='WARNING'):
+            app = self._app(config)
+
+        warning.assert_called_once()
+        self.assertIn('лаб_Г1', warning.call_args.args[1])
+        self.assertIn('Г9', warning.call_args.args[1])
+        state = app.state
+        self.assertEqual(state.wd_right['Комбобокс выбор головы'].get(), 'Г9')
+        self.assertEqual(state.heads['Выбранная игольница (ИП игольница)'], 'Г9')
+        generated = GenerationController(app.window, state)._get_data_for_generating()
+        self.assertEqual(generated['Выбранная игольница (ИП игольница)'], 'Г9')
+        self.assertEqual(generated['Игольницы (ИП головы)']['Г9'], head)
+        CommandGenerator(generated)
+        with patch('gui.event_handlers.write_to_json_file') as write:
+            EventHandlers(state).on_save()
+        saved_heads = write.call_args_list[1].args[1]
+        self.assertEqual(saved_heads['Выбранная игольница (ИП игольница)'], 'Г9')
+        self.assertEqual(list(saved_heads['Игольницы (ИП головы)']), ['Г9', 'Альфа'])
+
+    def test_valid_selected_head_is_preserved_without_warning(self):
+        config = make_config()
+        with patch('gui.widgets.messagebox.showwarning') as warning:
+            app = self._app(config)
+        warning.assert_not_called()
+        self.assertEqual(app.state.wd_right['Комбобокс выбор головы'].get(),
+                         config['Выбранная игольница (ИП игольница)'])
+
+    def test_empty_heads_report_clear_error(self):
+        config = make_config()
+        config['Игольницы (ИП головы)'] = {}
+        with patch('gui.widgets.messagebox.showwarning') as warning, \
+                patch('gui.app.show_error'), \
+                self.assertLogs('gui.app', level='ERROR'), \
+                self.assertRaisesRegex(RuntimeError, 'нет игольниц'):
+            self._app(config)
+        warning.assert_not_called()
+
     def test_modern_generation_and_save_reload_use_the_same_role_settings(self):
         config = make_config()
         state = self._state(config)

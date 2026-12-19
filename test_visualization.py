@@ -199,5 +199,85 @@ class TestVisualizationHTML(unittest.TestCase):
         self.assertIn('OSError', messages.showerror.call_args.args[1])
 
 
+class TestVisualizationBrowserOpening(unittest.TestCase):
+    def setUp(self):
+        self.html_path = (
+            Path.home() / 'notes_claude' / 'Generator-g-codes'
+            / 'operator-2026-12-19' / 'Новая папка (2) & 100%'
+            / 'Визуализация точек & 50%.html'
+        )
+        self.absolute_path = os.path.abspath(self.html_path)
+        self.uri = Path(self.absolute_path).as_uri()
+        associations = patch('gui.visualization.log_windows_associations')
+        associations.start()
+        self.addCleanup(associations.stop)
+
+    def test_windows_opens_native_path_before_trying_browser_uri(self):
+        """Кнопка использует тот же способ, что успешный двойной щелчок по HTML."""
+        with patch('gui.visualization.sys.platform', 'win32'), \
+                patch('gui.visualization.os.startfile', create=True,
+                      return_value=None) as startfile, \
+                patch('gui.visualization.webbrowser.open', return_value=True) as browser:
+            self.assertTrue(visualization.open_in_browser(self.html_path))
+
+        startfile.assert_called_once_with(self.absolute_path)
+        browser.assert_not_called()
+
+    def test_windows_uses_encoded_uri_when_native_open_raises(self):
+        with patch('gui.visualization.sys.platform', 'win32'), \
+                patch('gui.visualization.os.startfile', create=True,
+                      side_effect=OSError('File association failed')) as startfile, \
+                patch('gui.visualization.webbrowser.open', return_value=True) as browser, \
+                self.assertLogs('gui.visualization', level='ERROR'):
+            self.assertTrue(visualization.open_in_browser(self.html_path))
+
+        startfile.assert_called_once_with(self.absolute_path)
+        browser.assert_called_once_with(self.uri)
+        self.assertNotIn(' ', self.uri)
+        self.assertIn('%25', self.uri)
+        self.assertIn('%26', self.uri)
+
+    def test_windows_reports_failure_without_starting_a_shell(self):
+        with patch('gui.visualization.sys.platform', 'win32'), \
+                patch('gui.visualization.os.startfile', create=True,
+                      side_effect=OSError('File association failed')) as startfile, \
+                patch('gui.visualization.webbrowser.open', return_value=False) as browser, \
+                patch('subprocess.Popen') as popen, \
+                patch('os.system') as system, \
+                self.assertLogs('gui.visualization', level='ERROR'):
+            self.assertFalse(visualization.open_in_browser(self.html_path))
+
+        startfile.assert_called_once_with(self.absolute_path)
+        browser.assert_called_once_with(self.uri)
+        popen.assert_not_called()
+        system.assert_not_called()
+
+    def test_non_windows_opens_file_uri_without_using_windows_association(self):
+        with patch('gui.visualization.sys.platform', 'linux'), \
+                patch('gui.visualization.os.startfile', create=True) as startfile, \
+                patch('gui.visualization.webbrowser.open', return_value=True) as browser:
+            self.assertTrue(visualization.open_in_browser(self.html_path))
+
+        browser.assert_called_once_with(self.uri)
+        startfile.assert_not_called()
+
+    def test_browser_exception_returns_failure(self):
+        for platform in ('win32', 'linux'):
+            with self.subTest(platform=platform), \
+                    patch('gui.visualization.sys.platform', platform), \
+                    patch('gui.visualization.os.startfile', create=True,
+                          side_effect=OSError('File association failed')) as startfile, \
+                    patch('gui.visualization.webbrowser.open',
+                          side_effect=RuntimeError('Browser launch failed')) as browser, \
+                    self.assertLogs('gui.visualization', level='ERROR'):
+                self.assertFalse(visualization.open_in_browser(self.html_path))
+
+            browser.assert_called_once_with(self.uri)
+            if platform == 'win32':
+                startfile.assert_called_once_with(self.absolute_path)
+            else:
+                startfile.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

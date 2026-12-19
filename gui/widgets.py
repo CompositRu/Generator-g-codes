@@ -6,7 +6,7 @@
 
 import logging
 from tkinter import (Frame, Label, Entry, Checkbutton, Radiobutton, Button,
-                      Canvas, IntVar, BooleanVar, N, S, W, E)
+                      Canvas, IntVar, BooleanVar, N, S, W, E, messagebox)
 from tkinter.ttk import Combobox
 from core.traversal import DIRECTION_OPTIONS, ORDER_OPTIONS, NEW_KEYS
 from gui.ui_helpers import set_text, show_image, open_log_file
@@ -143,17 +143,30 @@ def create_right_panel_top(frame, heads):
     Returns:
         dict с виджетами ("Полотно", "Комбобокс выбор головы", "Лейблы с количеством игл")
     """
+    val = list(heads["Игольницы (ИП головы)"])
+    if not val:
+        raise RuntimeError("В heads.json нет игольниц. Добавьте хотя бы одну игольницу.")
+    selected_head = heads.get("Выбранная игольница (ИП игольница)")
+    if selected_head not in val:
+        first_head = val[0]
+        logger.warning("Выбранная игольница %r отсутствует; выбрана первая: %r",
+                       selected_head, first_head)
+        heads["Выбранная игольница (ИП игольница)"] = first_head
+        messagebox.showwarning(
+            "Игольница не найдена",
+            f"Выбранная игольница «{selected_head}» отсутствует в конфигурации.\n\n"
+            f"Выбрана первая игольница из списка: «{first_head}»."
+        )
+        selected_head = first_head
+
     canvas = Canvas(frame, width=200, height=200)
     canvas.grid(columnspan=2, row=0)
 
     lab = Label(frame, text="ИП голова:", padx=20, font=("Arial Bold", 10))
     lab.grid(column=0, row=1)
 
-    val = []
-    for section, item in heads["Игольницы (ИП головы)"].items():
-        val.append(section)
     combo = Combobox(frame, width=10, values=val, state='readonly')
-    combo.current(val.index(heads["Выбранная игольница (ИП игольница)"]))
+    combo.current(val.index(selected_head))
     combo.grid(column=1, row=1)
     add_tooltip_by_name(lab, "ИП голова")  # Добавляем tooltip к лейблу
     add_tooltip_by_name(combo, "ИП голова")  # Добавляем tooltip к комбобоксу
